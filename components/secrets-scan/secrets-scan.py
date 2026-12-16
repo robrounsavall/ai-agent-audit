@@ -565,6 +565,38 @@ def _same_or_within(path: Path, root: Path) -> bool:
         return False
 
 
+def _under_private_root(path: Path | None, root: Path) -> bool:
+    """True when ``path`` is ``root`` or a path inside it.
+
+    Native agy roots are passed in as given, but ``scan_targets_excluding``
+    scans the resolved path. On the Windows runners ``Path.resolve()`` expands
+    an 8.3 name such as ``RUNNER~1`` to the long name, so ``is_relative_to``
+    on the two spellings is false and the secret text would be kept. Compare
+    both spellings, and case-fold: Windows paths are not case-sensitive.
+    """
+    if path is None:
+        return False
+    paths = [path]
+    roots = [root]
+    for item, bucket in ((path, paths), (root, roots)):
+        try:
+            resolved = item.resolve()
+        except OSError:
+            continue
+        if resolved not in bucket:
+            bucket.append(resolved)
+    for candidate in paths:
+        for base in roots:
+            if os.path.normcase(str(candidate)) == os.path.normcase(str(base)):
+                return True
+            try:
+                candidate.relative_to(base)
+                return True
+            except ValueError:
+                continue
+    return False
+
+
 def _strictly_within(path: Path, root: Path) -> bool:
     if path == root:
         return False
@@ -741,8 +773,8 @@ def collect(
                     continue
                 normalized["file"] = compressed.map_back(normalized["file"], staged_map, target)
                 if (agy.private_source(normalized["file"]) or agy.private_source(reported or target)
-                        or any(target.is_relative_to(root) or
-                               (reported and reported.is_relative_to(root)) for root in private_roots)):
+                        or any(_under_private_root(target, root) or _under_private_root(reported, root)
+                               for root in private_roots)):
                     normalized["secret"] = ""
                 all_hits.append(normalized)
                 rule_counts[normalized["rule"]] += 1
