@@ -30,7 +30,8 @@ Usage:
 
 With no --target, scans the chat-history export (<raw-root>/chat-history, if a
 chat-history run left one) plus the native chat-history locations resolved via
-paths.py (Claude projects, Codex sessions, Cursor projects, Grok sessions).
+paths.py (Claude projects, Codex sessions, Cursor projects, Grok sessions,
+Antigravity brain, logs and prompt history).
 
 Outputs:
     <evidence-root>/evidence/pii-scan.json  (envelope, severity findings only)
@@ -49,6 +50,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Callable, Iterable
 
+import agy
 import compressed
 import paths
 from common import (
@@ -308,7 +310,7 @@ def _text_suffix(path: Path) -> str:
 
 
 def iter_text_files(root: Path) -> Iterable[Path]:
-    for path in root.rglob("*"):
+    for path in ([root] if root.is_file() else root.rglob("*")):
         if not path.is_file():
             continue
         if _text_suffix(path) not in TEXT_EXTENSIONS:
@@ -340,15 +342,10 @@ def _plain_file_too_large(path: Path) -> bool:
         return False
 
 
-def read_text(path: Path) -> str | None:
-    try:
-        if compressed.is_compressed(path):
-            return compressed.read_text(path, errors="replace", max_bytes=MAX_FILE_BYTES)
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        if compressed.is_compressed(path):
-            raise
-        return None
+def read_text(path: Path) -> str:
+    if compressed.is_compressed(path):
+        return compressed.read_text(path, errors="replace", max_bytes=MAX_FILE_BYTES)
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def severity_for(entity: str) -> str:
@@ -524,6 +521,7 @@ def collect(
     max_samples_per_file: int = 25,
     *,
     write_raw: bool = True,
+    antigravity_home: Path | None = None,
 ) -> tuple[dict, list[dict]]:
     existing_targets = [t for t in targets if t.exists()]
     missing_targets = [t for t in targets if not t.exists()]
@@ -561,6 +559,7 @@ def collect(
     zstd_ok = compressed.zstd_backend() is not None
     files_scanned = 0
     total_hits = 0
+    unreadable = 0
     samples_truncated = 0
     private_ip_total = 0
     entity_counts: Counter[str] = Counter()
@@ -605,7 +604,9 @@ def collect(
                     compressed_unreadable += 1
                     files_scanned -= 1
                     continue
-                raise
+                unreadable += 1
+                files_scanned -= 1
+                continue
             private_ip_total += private_ips
             if not hits:
                 continue
@@ -614,7 +615,12 @@ def collect(
             # True counts always accumulate; stored sample rows are capped per
             # (file, entity) so one noisy entity cannot flood memory or the CSV.
             per_file_entity: Counter[str] = Counter()
+            private = agy.private_source(file_path) or (
+                antigravity_home is not None and file_path.is_relative_to(antigravity_home)
+            )
             for hit in hits:
+                if private:
+                    hit["sample"] = hit["before"] = hit["after"] = ""
                 entity_counts[hit["entity"]] += 1
                 per_entity_files[hit["entity"]].add(str(file_path))
                 per_file_entity[hit["entity"]] += 1
@@ -646,6 +652,13 @@ def collect(
             "PII Exposure",
             title,
             evidence_count=compressed_unreadable,
+            tags=["coverage_gap"],
+        ))
+
+    if unreadable:
+        findings.append(make_finding(
+            "pii_scan.files_unreadable", "low", "PII Exposure",
+            f"{unreadable} file(s) could not be read for PII", evidence_count=unreadable,
             tags=["coverage_gap"],
         ))
 
@@ -690,6 +703,7 @@ def collect(
         **_target_summary(targets),
         "files_scanned": files_scanned,
         "compressed_files_unreadable": compressed_unreadable,
+        "files_unreadable": unreadable,
         "files_too_large": files_too_large,
         "files_with_hits": len(file_counts),
         "hits": total_hits,
@@ -715,6 +729,10 @@ def default_targets(raw_root: Path, tp: paths.ToolPaths) -> list[Path]:
         tp.codex_sessions,
         tp.cursor_projects,
         tp.grok_sessions,
+        tp.antigravity_brain,
+        tp.antigravity_logs,
+        tp.antigravity_history,
+        tp.antigravity_home / "cli.log",
     ]
     return [c for c in candidates if c.exists()]
 
@@ -729,7 +747,7 @@ def main() -> None:
         dest="targets",
         metavar="DIR",
         help="Directory tree to scan (repeatable). Default: <raw-root>/chat-history "
-        "plus native chat locations (Claude/Codex/Cursor/Grok) that exist.",
+        "plus native chat locations (Claude/Codex/Cursor/Grok/Antigravity) that exist.",
     )
     parser.add_argument(
         "--entities",
@@ -748,10 +766,11 @@ def main() -> None:
     evidence_root = validate_evidence_root(args.evidence_root)
     raw_root = resolve_raw_root(evidence_root, args.raw_root)
     raw_dir = raw_root / "pii-scan"
+    tp = paths.resolve_from_args(args)
     if args.targets:
         targets = [Path(t).expanduser().resolve() for t in args.targets]
     else:
-        targets = default_targets(raw_root, paths.resolve_from_args(args))
+        targets = default_targets(raw_root, tp)
         if not targets:
             parser.error(
                 "no default targets found (no chat-history export under the raw "
@@ -766,6 +785,7 @@ def main() -> None:
         targets, entities, raw_dir,
         max_samples_per_file=max(1, args.max_samples_per_file),
         write_raw=not args.dry_run,
+        antigravity_home=tp.antigravity_home,
     )
 
     finish_collector(envelope, evidence_root, dry_run=args.dry_run)

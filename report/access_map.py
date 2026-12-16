@@ -26,6 +26,7 @@ AGENTS: tuple[tuple[str, str, str], ...] = (
     ("vscode", "VS Code / Copilot", "vscode"),
     ("grok", "Grok Build", "grok"),
     ("grok-bot", "Grok Bot", "grok-bot"),
+    ("antigravity", "Antigravity", "antigravity"),
     ("cloud-agents", "Cursor cloud agents", "cloud-agents"),
 )
 
@@ -69,6 +70,9 @@ UNCAPTURED: dict[tuple[str, str], str] = {
     ("grok", "remote"): (
         "Grok Build evidence is local config and sessions; remote execution is not recorded."
     ),
+    ("antigravity", "remote"): (
+        "Antigravity CLI evidence is local config and conversations; remote execution is not recorded."
+    ),
     ("grok-bot", "files"): (
         "Grok Bot evidence is presence and size only; file writes are not recorded."
     ),
@@ -99,7 +103,7 @@ UNCAPTURED: dict[tuple[str, str], str] = {
 # Older scans wrote the VS Code row as copilot.json (copilot collector 1.0.0).
 _LEGACY_ENVELOPES = {"vscode": "copilot"}
 
-_MCP_TRACKED = {"claude", "cursor", "codex", "grok"}
+_MCP_TRACKED = {"claude", "cursor", "codex", "grok", "antigravity"}
 _SHELL_TYPES = {"bash", "powershell"}
 _SHELL_TOOLS = {
     "run_terminal_command",
@@ -134,7 +138,7 @@ def build_access_map(envelopes: dict[str, dict]) -> dict[str, Any]:
 
     ``envelopes`` maps a collector id (``claude``, ``grok-bot``, ...) to its
     evidence object. Missing collectors are skipped in the sense that their
-    cells stay ``unknown`` with a not-collected reason; the eight agent rows
+    cells stay ``unknown`` with a not-collected reason; the nine agent rows
     are always returned so the grid stays stable.
 
     Returns ``rows``, ``columns``, ``cells`` (each cell has ``value``,
@@ -356,6 +360,8 @@ def _shell_allows(view: _View) -> list[dict[str, Any]]:
 def _is_unrestricted_shell(rule: dict[str, Any]) -> bool:
     inner = _shell_inner(rule)
     cmd = str(rule.get("command_or_tool_redacted") or "").strip()
+    if rule.get("platform") == "antigravity":
+        return rule.get("wildcard") is True or cmd == "*"
     return inner in {"*", ""} or cmd == "*"
 
 
@@ -364,11 +370,20 @@ def _rule_blob(rule: dict[str, Any]) -> str:
 
 
 def _git_allows(view: _View) -> list[dict[str, Any]]:
+    if view.agent_id == "antigravity":
+        return [r for r in _shell_allows(view)
+                if re.match(r"command\((?:regex:\^?)?(?:git push|gh pr merge)\b", str(r.get("rule")))]
     return [rule for rule in view.rules if _is_allow(rule) and _GIT_RE.search(_rule_blob(rule))]
 
 
 def _edit_allows(view: _View) -> list[dict[str, Any]]:
-    return [rule for rule in view.rules if _is_allow(rule) and _effective_type(rule) == "edit"]
+    return [
+        rule
+        for rule in view.rules
+        if _is_allow(rule)
+        and _effective_type(rule) == "edit"
+        and not str(rule.get("rule") or "").startswith("read_file(")
+    ]
 
 
 def _web_fetch_allows(view: _View) -> list[dict[str, Any]]:
@@ -424,11 +439,19 @@ def _sandbox_off(view: _View) -> bool:
 
 
 def _approval_never(view: _View) -> bool:
+    if view.agent_id == "antigravity" and any(
+        r.get("wildcard") and not _is_allow(r) and str(r.get("rule")).startswith("command(")
+        for r in view.rules
+    ):
+        return False
     policy = view.summary.get("approval_policy")
     if isinstance(policy, str) and policy.strip().lower() == "never":
         return True
     return view.has_id(
-        "codex.approval.never", "cursor.run_mode.unrestricted", "cursor.run_mode.full_auto_mode"
+        "codex.approval.never",
+        "cursor.run_mode.unrestricted",
+        "cursor.run_mode.full_auto_mode",
+        "antigravity.permission.always_proceed",
     )
 
 
@@ -518,6 +541,16 @@ def _shell(view: _View) -> Cell:
     specific = [rule for rule in allows if not _is_unrestricted_shell(rule)]
     tool_hits = _tool_hits(view, _SHELL_TOOLS)
 
+    if view.agent_id == "antigravity":
+        restrictions = [r for r in view.rules if not _is_allow(r) and str(r.get("rule")).startswith("command(")]
+        if any(r.get("wildcard") for r in restrictions):
+            blocked = any(r.get("wildcard") and r.get("decision") == "deny" for r in restrictions)
+            return _cell(view, "shell", "no" if blocked else "partial",
+                         "All commands are denied." if blocked else "All commands require review or are denied.",
+                         "high", ["settings.json permissions"])
+        if restrictions and (unrestricted or _approval_never(view)):
+            return _cell(view, "shell", "partial", "Command access has explicit ask or deny exceptions.",
+                         "high", ["settings.json permissions"])
     if unrestricted:
         return _cell(
             view,
@@ -1199,6 +1232,9 @@ def _secrets(view: _View) -> Cell:
         "grok.mcp.env_secret",
         "grok.mcp.args_secret",
         "grok.auth.present_excluded",
+        "antigravity.mcp.env_secret",
+        "antigravity.mcp.args_secret",
+        "antigravity.settings.secret",
     ):
         return _cell(
             view,
@@ -1422,6 +1458,8 @@ def _approval(view: _View) -> Cell:
         return forced
     if view.agent_id == "grok":
         return _grok_approval(view)
+    if view.agent_id == "antigravity":
+        return _antigravity_approval(view)
     if view.agent_id == "codex":
         return _codex_approval(view)
     if view.agent_id == "claude":
@@ -1482,6 +1520,47 @@ def _grok_approval(view: _View) -> Cell:
         "approval",
         "unknown",
         "permission_mode is not recorded.",
+        "none",
+    )
+
+
+def _antigravity_approval(view: _View) -> Cell:
+    mode = str(view.summary.get("tool_permission") or "").strip().lower()
+    agent_mode = str(view.summary.get("agent_mode") or "").strip().lower()
+    if mode == "always-proceed" or view.has_id("antigravity.permission.always_proceed"):
+        return _cell(
+            view,
+            "approval",
+            "yes",
+            "Auto-approve: toolPermission is always-proceed, so commands, web requests and MCP tools run unless an ask or deny rule matches.",
+            "high",
+            ["summary.tool_permission"],
+        )
+    if mode != "strict" and agent_mode in {"auto", "accept-edits"}:
+        return _cell(view, "approval", "partial",
+                     f"agentMode {agent_mode} automatically approves workspace edits.",
+                     "high", ["summary.agent_mode"])
+    if mode == "request-review" and agent_mode == "unspecified":
+        return _cell(view, "approval", "unknown",
+                     "No agentMode is saved. Recent CLI versions can start in auto mode where available.",
+                     "moderate", ["summary.agent_mode"])
+    if mode in {"request-review", "strict"}:
+        return _cell(view, "approval", "no", f"toolPermission is {mode}, subject to explicit rules.",
+                     "high", ["summary.tool_permission"])
+    if mode == "proceed-in-sandbox":
+        return _cell(
+            view,
+            "approval",
+            "partial",
+            "Sandbox: toolPermission is proceed-in-sandbox, so sandboxed commands run without a prompt.",
+            "high",
+            ["summary.tool_permission"],
+        )
+    return _cell(
+        view,
+        "approval",
+        "unknown",
+        "toolPermission is not recorded (no readable settings.json).",
         "none",
     )
 

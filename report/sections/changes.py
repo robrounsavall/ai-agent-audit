@@ -428,11 +428,11 @@ def _rule_rows(collectors: dict[str, Any], *, allow_only: bool) -> list[list[str
     return rows
 
 
-def _counter_rows(collectors: dict[str, Any]) -> list[list[str]]:
+def _counter_rows(collectors: dict[str, Any], field: str = "counters") -> list[list[str]]:
     rows: list[list[str]] = []
     for name in sorted(collectors):
         entry = collectors[name]
-        counters = entry.get("counters") if isinstance(entry, dict) else None
+        counters = entry.get(field) if isinstance(entry, dict) else None
         if not isinstance(counters, list):
             continue
         for item in counters:
@@ -574,6 +574,12 @@ def _diff_section(env: dict[str, Any]) -> str:
         "deny, ask, and non-allow changes",
         _table(["Change", "Collector", "Risk", "Rule"], _rule_rows(collectors, allow_only=False)),
     ))
+    posture = _counter_rows(collectors, "posture")
+    if posture:
+        parts.append(_block(
+            "Permission settings", f"{len(posture)} changed",
+            _table(["Collector", "Setting", "Before", "After"], posture),
+        ))
     parts.append(_block(
         "Summary counters",
         f"{_as_int(summary.get('counters_moved'))} moved",

@@ -41,6 +41,12 @@ TRANSCRIPT_HOMES: dict[str, str] = {
         "Grok Build keeps each session in its own folder under ~/.grok/sessions/<workspace>/<session>/. "
         "Delete the session folder named on the hit."
     ),
+    "antigravity": (
+        "Antigravity CLI (agy) keeps each conversation under ~/.gemini/antigravity-cli/brain/<conversation>/ "
+        "(transcripts, tool output, uploaded files and scratch files), plus conversations/<conversation>.db and "
+        "history.jsonl, which holds every prompt. Delete the conversation folder named on the hit and clear the "
+        "matching line from history.jsonl."
+    ),
     "copilot": (
         "GitHub Copilot chat sessions live under VS Code's workspaceStorage/<id>/chatSessions/. "
         "Delete the session file named on the hit, or clear the chat from the Chat view."
@@ -289,7 +295,7 @@ _EXACT: dict[str, Guide] = {
         "risk": "Transcripts older than 90 days are still on disk. Every secret and customer detail ever pasted into a chat stays readable for that long.",
         "steps": [
             "Set a retention period per tool. Claude Code: cleanupPeriodDays in ~/.claude/settings.json.",
-            "Delete old sessions under ~/.claude/projects, ~/.codex/sessions, ~/.cursor/projects, and ~/.grok/sessions.",
+            "Delete old sessions under ~/.claude/projects, ~/.codex/sessions, ~/.cursor/projects, ~/.grok/sessions, and ~/.gemini/antigravity-cli/brain.",
             "Exclude those folders from cloud sync and from backups that leave the machine.",
         ],
     },
@@ -459,6 +465,106 @@ _EXACT: dict[str, Guide] = {
     "grok.auth.present_excluded": {
         "risk": "~/.grok/auth.json holds the Grok sign-in. The scan noted that it exists and did not read it.",
         "steps": ["No action is needed. Keep the file out of synced folders and backups that leave the machine."],
+    },
+    "pii_scan.files_unreadable": {
+        "risk": "Unreadable files may contain personal data missing from this scan.",
+        "steps": ["Close any application holding the files open and repeat the scan."],
+    },
+    "antigravity.permission.always_proceed": {
+        "risk": "Antigravity CLI runs commands, web requests and MCP tools without asking unless an ask or deny rule matches.",
+        "steps": [
+            "In ~/.gemini/antigravity-cli/settings.json, set toolPermission back to \"request-review\" (or \"strict\").",
+            "Do not start agy with --dangerously-skip-permissions for normal work. That flag is session only and is not stored, so this scan cannot see it.",
+            "Add ask or deny rules for the commands you never want run unattended.",
+        ],
+    },
+    "antigravity.agent_mode.auto": {
+        "risk": "Antigravity CLI is set to agentMode auto, so it acts with less review.",
+        "steps": ["In ~/.gemini/antigravity-cli/settings.json, set agentMode to \"\" (default) or \"plan\"."],
+    },
+    "antigravity.workspace.non_workspace_access": {
+        "risk": "Antigravity CLI can read and edit files outside the workspace folders it was started in.",
+        "steps": ["In ~/.gemini/antigravity-cli/settings.json, set allowNonWorkspaceAccess to false."],
+    },
+    "antigravity.sandbox.off": {
+        "risk": "The sandbox setting is off. Runtime isolation also depends on the execution mode and sandbox availability.",
+        "steps": ["In ~/.gemini/antigravity-cli/settings.json, set enableTerminalSandbox to true, or use toolPermission \"proceed-in-sandbox\"."],
+    },
+    "antigravity.artifact_review.always_proceed": {
+        "risk": "Antigravity CLI does not hold artifacts for review.",
+        "steps": ["In ~/.gemini/antigravity-cli/settings.json, set artifactReviewPolicy to \"asks-for-review\" or \"agent-decides\"."],
+    },
+    "antigravity.permission.wildcard_command": {
+        "risk": "An Antigravity allow rule matches any shell command.",
+        "steps": ["Edit permissions.allow in ~/.gemini/antigravity-cli/settings.json and replace command(*) with the specific commands you use."],
+    },
+    "antigravity.permission.wildcard_unsandboxed": {
+        "risk": "On business and enterprise accounts this rule allows any command outside the sandbox.",
+        "steps": ["Remove unsandboxed(*) from permissions.allow in ~/.gemini/antigravity-cli/settings.json."],
+    },
+    "antigravity.permission.wildcard_write_file": {
+        "risk": "An Antigravity allow rule lets the agent write any file.",
+        "steps": ["Edit permissions.allow in ~/.gemini/antigravity-cli/settings.json and limit write_file to the folders you work in."],
+    },
+    "antigravity.permission.wildcard_read_file": {
+        "risk": "An Antigravity allow rule lets the agent read any file.",
+        "steps": ["Edit permissions.allow in ~/.gemini/antigravity-cli/settings.json and limit read_file to the folders you work in."],
+    },
+    "antigravity.permission.wildcard_mcp": {
+        "risk": "An Antigravity allow rule trusts every tool of every MCP server.",
+        "steps": ["Edit permissions.allow in ~/.gemini/antigravity-cli/settings.json and list the specific mcp(server/tool) rules you need."],
+    },
+    "antigravity.permission.wildcard_read_url": {
+        "risk": "An Antigravity allow rule lets the agent read any URL.",
+        "steps": ["Edit permissions.allow in ~/.gemini/antigravity-cli/settings.json and list the hosts you need."],
+    },
+    "antigravity.permission.wildcard_download_url": {
+        "risk": "An Antigravity allow rule lets the agent download from any URL.",
+        "steps": ["Edit permissions.allow in ~/.gemini/antigravity-cli/settings.json and list the hosts you need."],
+    },
+    "antigravity.permission.wildcard_execute_url": {
+        "risk": "An Antigravity allow rule lets the agent open pages on any domain in the browser.",
+        "steps": ["Remove execute_url(*) from permissions.allow in ~/.gemini/antigravity-cli/settings.json."],
+    },
+    "antigravity.permission.command_curl_wide": {
+        "risk": "Antigravity can run curl or wget against any URL without asking.",
+        "steps": ["Remove the rule from permissions.allow in ~/.gemini/antigravity-cli/settings.json."],
+    },
+    "antigravity.permission.unsandboxed_allow": {
+        "risk": "On business and enterprise accounts this rule allows a command outside the sandbox.",
+        "steps": ["Review each unsandboxed(...) rule in permissions.allow and keep only the ones you need."],
+    },
+    "antigravity.mcp.external_server": {
+        "risk": "An Antigravity MCP server points at a host outside this machine, so tool calls and their data leave it.",
+        "steps": ["Check each server in ~/.gemini/config/mcp_config.json (and enabled plugins' mcp_config.json). Remove the ones you do not run or trust."],
+    },
+    "antigravity.mcp.env_secret": {
+        "risk": "A credential is written in plain text in an Antigravity MCP server config.",
+        "steps": ["Rotate the credential, then move it out of mcp_config.json into an environment variable or secret store."],
+    },
+    "antigravity.mcp.args_secret": {
+        "risk": "A credential is written in the command line or URL of an Antigravity MCP server.",
+        "steps": ["Rotate the credential, then pass it another way. Command lines show up in process lists and logs."],
+    },
+    "antigravity.settings.secret": {
+        "risk": "A credential is written in plain text in the Antigravity CLI settings.json.",
+        "steps": ["Rotate the credential, then remove it from customModelsConfig or gcp in ~/.gemini/antigravity-cli/settings.json."],
+    },
+    "antigravity.plugin.sidecar": {
+        "risk": "An enabled plugin can start a separate process.",
+        "steps": ["Review sidecars/<name>/sidecar.json under the plugin and disable plugins you do not trust."],
+    },
+    "antigravity.hooks.lifecycle_command": {
+        "risk": "A hook makes Antigravity run a command on a lifecycle event. Hooks before tool use can see and change what the agent does.",
+        "steps": ["Check hooks.json in ~/.gemini/config, the workspace and enabled plugins. Set enabled to false on untrusted hooks."],
+    },
+    "antigravity.session.high_volume": {
+        "risk": "Many Antigravity conversations are kept on disk, each with its transcript and tool output.",
+        "steps": ["Delete old folders under ~/.gemini/antigravity-cli/brain and the matching conversations/*.db files, and keep the folder out of sync and backup."],
+    },
+    "antigravity.auth.present_excluded": {
+        "risk": "The Antigravity sign-in credential exists on this machine. The scan noted that it exists and did not read it.",
+        "steps": ["No action is needed. Keep the folder out of synced folders and backups that leave the machine."],
     },
     "cursor.permissions.no_durable_allowlist": {
         "risk": "No saved command allow-list was found for Cursor. Approvals are per prompt, or decided by Cursor's auto-run setting, which this scan cannot read from every version.",
