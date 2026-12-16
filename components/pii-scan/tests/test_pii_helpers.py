@@ -40,9 +40,64 @@ class TestDefaultTargets(unittest.TestCase):
                 codex_sessions=base / "missing-codex",
                 cursor_projects=base / "missing-cursor",
                 grok_sessions=base / "missing-grok",
+                antigravity_home=base,
+                antigravity_history=base / "history.jsonl",
+                antigravity_logs=base / "log",
+                antigravity_brain=base / "missing-agy",
             )
             targets = pii.default_targets(raw_root, tp)
             self.assertEqual(targets, [chat, claude])
+
+    def test_antigravity_brain_is_a_default_target(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            brain = base / "brain"
+            brain.mkdir()
+            tp = SimpleNamespace(
+                claude_projects=base / "a",
+                codex_sessions=base / "b",
+                cursor_projects=base / "c",
+                grok_sessions=base / "d",
+                antigravity_home=base,
+                antigravity_history=base / "history.jsonl",
+                antigravity_logs=base / "log",
+                antigravity_brain=brain,
+            )
+            self.assertEqual(pii.default_targets(base / "raw", tp), [brain])
+
+    def test_agy_history_and_logs_keep_locations_only(self):
+        import paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "custom"
+            tp = paths.resolve_tool_paths(cli_overrides={"antigravity_home": str(home)})
+            files = [tp.antigravity_history, home / "cli.log", tp.antigravity_logs / "cli-1.log",
+                     tp.antigravity_brain / "c" / "scratch" / "notes.txt",
+                     root / "raw/chat-history/antigravity/day.md"]
+            for file in files:
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("PROMPT MARKER private.person@example.test", encoding="utf-8")
+            targets = [p for p in pii.default_targets(root / "raw", tp) if p.is_relative_to(root)]
+            env, hits = pii.collect(targets, ["EMAIL_ADDRESS"], root / "out", antigravity_home=home)
+            self.assertEqual(env["summary"]["files_scanned"], len(files))
+            self.assertEqual(len(hits), len(files))
+            for hit in hits:
+                self.assertFalse(hit["before"] or hit["after"] or hit["sample"])
+            self.assertNotIn("pri...", json.dumps(env))
+            self.assertNotIn("private.person", json.dumps(env))
+
+    def test_locked_log_reports_a_coverage_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "cli.log"
+            log.touch()
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError):
+                env, hits = pii.collect([log], ["EMAIL_ADDRESS"], Path(tmp) / "out")
+            self.assertEqual(hits, [])
+            self.assertEqual(env["summary"]["files_scanned"], 0)
+            self.assertIn("pii_scan.files_unreadable", {f["id"] for f in env["findings"]})
 
     def test_nothing_found(self):
         from types import SimpleNamespace
@@ -54,6 +109,10 @@ class TestDefaultTargets(unittest.TestCase):
                 codex_sessions=base / "b",
                 cursor_projects=base / "c",
                 grok_sessions=base / "d",
+                antigravity_home=base,
+                antigravity_history=base / "history.jsonl",
+                antigravity_logs=base / "log",
+                antigravity_brain=base / "e",
             )
             self.assertEqual(pii.default_targets(base / "raw", tp), [])
 

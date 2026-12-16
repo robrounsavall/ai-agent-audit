@@ -28,6 +28,7 @@ in finding samples, same as other shareable output.
 | Cursor | A copy of `state.vscdb`. Keys: `cursorAuth/cachedEmail`, `cursorAuth/stripeMembershipType`, `cursorAuth/cachedSignUpType`, `cursorAuth/stripeSubscriptionStatus`. |
 | Copilot | Top-level JSON under the Copilot globalStorage directory, plus a `copilot-user` file when it is a short username. Files with `token` in the name are not opened. |
 | Grok CLI | `~/.grok/auth.json` and `user-settings.json` / `user-settings.toml`. Allowlisted keys only. |
+| Antigravity CLI | Home presence and onboarding booleans only. The sign-in state stays unknown. |
 | Grok Bot | `desktop-status.json`, `Preferences`, and `Local State`, allowlisted keys only. |
 | GitHub CLI | `hosts.yml` `user:` field. |
 | git | Global `user.email` / `user.name`. |

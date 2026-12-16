@@ -339,5 +339,75 @@ class TestRedactPathBoundary(unittest.TestCase):
         self.assertIn(longer_name, longer)
 
 
+class TestAntigravityMcp(unittest.TestCase):
+    def inventory(self, setup):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        home = root / "home"
+        repos = root / "repos"
+        setup(home, repos)
+        return mcp.collect_inventory(
+            home=home, appdata=home / "AppData" / "Roaming", repo_roots=[repos], include_repo_roots=True
+        )
+
+    def test_global_config_plugins_and_workspace(self):
+        def setup(home, repos):
+            config = home / ".gemini" / "config"
+            write_json(config / "mcp_config.json", {"mcpServers": {
+                "stdio-one": {"command": "node", "args": ["a.js"]},
+                "legacy-url": {"serverUrl": "https://legacy.example.test/mcp"},
+            }})
+            write_json(config / "plugins" / "on-plugin" / "mcp_config.json", {"mcpServers": {"from-on": {"command": "x"}}})
+            write_json(config / "plugins" / "off-plugin" / "mcp_config.json", {"mcpServers": {"from-off": {"command": "x"}}})
+            write_json(config / "config.json", {"plugins": {"off-plugin": {"enabled": False}}})
+            write_json(repos / "demo" / ".agents" / "plugins" / "wp" / "mcp_config.json",
+                       {"mcpServers": {"ws-server": {"command": "x"}}})
+            (repos / "demo" / ".git").mkdir(parents=True)
+
+        inv = self.inventory(setup)
+        agy = {row["server_name"]: row for row in inv["servers"] if row["platform"] == "antigravity"}
+        self.assertEqual(set(agy), {"stdio-one", "legacy-url", "from-on", "from-off", "ws-server"})
+        self.assertEqual(agy["from-off"]["effective_status"], "disabled")
+        self.assertEqual(agy["from-on"]["effective_status"], "enabled_implicit")
+        self.assertEqual(agy["ws-server"]["scope"], "project")
+        self.assertIn("legacy.example.test", json.dumps(agy["legacy-url"]))
+
+    def test_manifest_config_override_and_secret_fields(self):
+        def setup(home, repos):
+            config = home / ".gemini/config"
+            write_json(config / "config.json", {"plugins": {"override": {"enabled": True}}})
+            for plugin in [home / ".gemini/antigravity-cli/builtin/plugins/off",
+                           repos / "demo/_agent/plugins/override"]:
+                write_json(plugin / ".antigravity-plugin/plugin.json", {"disabled": True})
+                write_json(plugin / "mcp_config.json", {"mcpServers": {plugin.name: {
+                    "command": "node", "env": {"TOKEN": "SENTINEL-ENV"},
+                    "headers": {"Authorization": "SENTINEL-HEADER"},
+                    "args": ["--token", "SENTINEL-ARG", "ghp_FAKEFAKEFAKEFAKEFAKEFAKE1234"]
+                }}})
+            write_json(config / "mcp_config.json", {"mcpServers": {
+                "web": {"serverUrl": "https://docs.example.test/mcp?token=SENTINEL-URL"},
+            }})
+
+        inv = self.inventory(setup)
+        self.assertNotIn("SENTINEL", json.dumps(inv))
+        self.assertNotIn("ghp_FAKE", json.dumps(inv))
+        self.assertEqual(by_name(inv, "off")[0]["effective_status"], "disabled")
+        self.assertEqual(by_name(inv, "override")[0]["effective_status"], "enabled_implicit")
+        self.assertEqual(by_name(inv, "web")[0]["transport"], "http")
+
+    def test_empty_config_file_is_zero_servers_and_parses(self):
+        def setup(home, repos):
+            (home / ".gemini" / "config").mkdir(parents=True)
+            (home / ".gemini" / "config" / "mcp_config.json").write_bytes(b"")
+            repos.mkdir()
+
+        inv = self.inventory(setup)
+        self.assertEqual([r for r in inv["servers"] if r["platform"] == "antigravity"], [])
+        sources = [s for s in inv["sources_scanned"] if s["platform"] == "antigravity"]
+        self.assertTrue(sources)
+        self.assertTrue(all(s["parse_ok"] for s in sources if s["exists"]))
+
+
 if __name__ == "__main__":
     unittest.main()

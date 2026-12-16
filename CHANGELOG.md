@@ -9,6 +9,42 @@ each collector's `__version__` and appear in the evidence envelopes.
 
 ## [Unreleased]
 
+### Added
+
+- Antigravity CLI (`agy`) support. New `antigravity` collector (1.0.0,
+  `evidence/antigravity.json`, included in `all`) reads
+  `~/.gemini/antigravity-cli/settings.json` and the shared
+  `~/.gemini/config` MCP and plugin files. It reports `toolPermission`
+  (`always-proceed` is a high finding), `agentMode` auto,
+  `allowNonWorkspaceAccess`, terminal sandbox and artifact review
+  settings, `permissions` allow/ask/deny rules (wildcard allows such as
+  `command(*)` and `mcp(*)` are flagged), MCP servers (an empty
+  `mcp_config.json` is zero servers; `url` and the legacy `serverUrl` are
+  both checked), global and workspace hooks, enabled plugin hooks and
+  sidecars, and conversation metadata from
+  `conversation_summaries.db`, `brain/`, `history.jsonl` and logs as
+  counts, sizes and times. Plugin `config.json` entries decide whether a
+  plugin (and its MCP servers and hooks) is active. Conversation text,
+  titles and prompts never enter evidence, and credential files are only
+  checked for existence.
+- New path override `--antigravity-home` and `antigravity_home` in
+  `paths.json` (default `%USERPROFILE%\.gemini\antigravity-cli`; no
+  environment variable). `secrets-scan` and `pii-scan` now sweep the agy
+  `brain` folders, logs and `history.jsonl`. The briefing omits Antigravity
+  hit values and surrounding text even in reveal mode.
+- `chat-history` 1.7.0 exports Antigravity transcripts
+  (`brain/<id>/.system_generated/logs/transcript.jsonl`, written to
+  `raw/chat-history/antigravity/`).
+- `accounts` reports an `antigravity` row (presence and plan type from
+  `cache/onboarding.json` only; sign-in state is unknown because tokens
+  live in the OS keyring).
+- `tools/mcp-visibility` lists Antigravity MCP servers from
+  `~/.gemini/config`, plugin folders and `<repo>/.agents/plugins`.
+- Antigravity CLI is a row in the access map and the briefing posture
+  table, with remediation guidance for each of its findings. Scan-to-scan
+  changes (new or removed MCP servers, posture findings, allow rules)
+  work with no extra setup.
+
 ## [0.3.1] - 2026-11-12
 
 ### Added

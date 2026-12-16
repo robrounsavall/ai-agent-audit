@@ -20,6 +20,7 @@ jobs:
           - vscode
           - grok
           - grok-bot
+          - antigravity
           - accounts
           - chat-history
           - git-posture

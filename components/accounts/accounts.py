@@ -183,6 +183,7 @@ class Locations:
     extra_mcp: list[Path]
     repo_roots: list[Path]
     claude_desktop_config: Path
+    antigravity_home: Path | None = None
 
 
 @dataclass
@@ -338,8 +339,8 @@ def read_text_limited(path: Path, limit: int) -> str | None:
     try:
         if not path.is_file() or path.stat().st_size > limit:
             return None
-        return path.read_text(encoding="utf-8")
-    except OSError:
+        return path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -888,6 +889,25 @@ def grok_bot_rows(locs: Locations) -> list[dict[str, str]]:
     ]
 
 
+def antigravity_rows(locs: Locations) -> list[dict[str, str]]:
+    """Presence only. The credential file is never opened, and the OS keyring is not asked."""
+    home = locs.antigravity_home
+    if home is None:
+        return []
+    source = display_source(home, locs.home, locs.appdata)
+    if not home.is_dir():
+        return [blank_row(tool="antigravity", signed_in="unknown", auth_method="not_present", source=source)]
+    plan = ""
+    data = load_json_file(home / "cache" / "onboarding.json", limit=SMALL_JSON_LIMIT)
+    if isinstance(data, dict):
+        if data.get("enterpriseOnboardingComplete") is True:
+            plan = "enterprise"
+        elif data.get("consumerOnboardingComplete") is True:
+            plan = "consumer"
+    # Tokens live in the OS keyring, so a signed-in state cannot be read from disk.
+    return [blank_row(tool="antigravity", signed_in="unknown", plan=plan, auth_method="unknown", source=source)]
+
+
 def copilot_rows(locs: Locations) -> list[dict[str, str]]:
     dirs = [path for path in locs.copilot_dirs if path.is_dir()]
     fallback = locs.copilot_dirs[0] if locs.copilot_dirs else locs.appdata / "Code"
@@ -1286,6 +1306,7 @@ def collect(locs: Locations, environ: Mapping[str, str] | None = None) -> dict[s
         locs.grok_config,
         locs.grok_bot_root,
         locs.claude_desktop_config,
+        *([locs.antigravity_home] if locs.antigravity_home else []),
         *locs.copilot_dirs,
         *locs.gh_hosts,
         *locs.gitconfigs,
@@ -1306,6 +1327,7 @@ def collect(locs: Locations, environ: Mapping[str, str] | None = None) -> dict[s
     raw_rows.extend(_safe_rows("copilot", lambda: copilot_rows(locs)))
     raw_rows.extend(_safe_rows("grok", lambda: grok_rows(locs)))
     raw_rows.extend(_safe_rows("grok-bot", lambda: grok_bot_rows(locs)))
+    raw_rows.extend(_safe_rows("antigravity", lambda: antigravity_rows(locs)))
     raw_rows.extend(_safe_rows("gh", lambda: gh_rows(locs)))
     raw_rows.extend(_safe_rows("git", lambda: git_rows(locs)))
     raw_rows.extend(_safe_rows("mcp", lambda: mcp_rows(locs)))
@@ -1382,6 +1404,7 @@ def locations_from_runtime(tp: paths.ToolPaths, repo_roots: list[Path], env: Map
         extra_mcp=[tp.shared_mcp],
         repo_roots=repo_roots,
         claude_desktop_config=appdata / "Claude" / "claude_desktop_config.json",
+        antigravity_home=tp.antigravity_home,
     )
 
 

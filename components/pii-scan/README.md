@@ -16,7 +16,8 @@ patterns and checksums.
 
 With no `--target`, it scans the chat-history export under the raw root (if a
 chat-history run produced one) plus every native chat location that exists
-(Claude projects, Codex sessions, Cursor projects, Grok sessions). Pass
+(Claude projects, Codex sessions, Cursor projects, Grok sessions, Antigravity brain, history and CLI logs). Antigravity hits
+retain locations without text samples. Pass
 `--target DIR` (repeatable) to scan something else.
 
 A file over the shared 64 MiB cap (plain size, or unpacked size for

@@ -648,7 +648,7 @@ class AccessMapFixtureTests(unittest.TestCase):
 
     def test_empty_input(self) -> None:
         grid = build_access_map({})
-        self.assertEqual(len(grid["rows"]), 8)
+        self.assertEqual(len(grid["rows"]), 9)
         self.assertEqual(grid["headline"], "0 agents can run shell commands; 0 can push to GitHub.")
         for row in grid["cells"].values():
             for cell in row.values():

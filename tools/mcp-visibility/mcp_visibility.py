@@ -24,6 +24,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core"))
+import agy
+from common import mask_secrets, read_json_object, url_host
+
 VERSION = "0.1.0"
 
 AUTH_KEY_RE = re.compile(r"(token|secret|key|password|bearer|auth)", re.I)
@@ -112,7 +116,7 @@ def infer_transport(config: dict[str, Any] | None) -> str:
     explicit = config.get("transport") or config.get("transportType") or config.get("type")
     if explicit:
         return str(explicit)
-    if config.get("url"):
+    if config.get("url") or config.get("serverUrl"):
         return "http"
     if config.get("command"):
         return "stdio"
@@ -334,6 +338,18 @@ class ServerRecord:
             endpoint = "reference_only"
             locality = "unknown"
             fingerprint = ""
+        if self.platform == "antigravity":
+            # Preserve transport and drift information without publishing argument values.
+            if args:
+                secret_redacted |= bool(AUTH_KEY_RE.search(" ".join(args)) or
+                                        any(mask_secrets(a) != a for a in args))
+                args = ["<redacted>"] * len(args)
+            if command:
+                command = mask_secrets(command.split()[0]) if isinstance(command, str) and command.strip() else None
+            if url:
+                host = url_host(url)
+                secret_redacted |= mask_secrets(url) != url or bool(AUTH_KEY_RE.search(url))
+                url = host if host else "<redacted>"
         return {
             "server_name": self.server_name,
             "platform": self.platform,
@@ -459,6 +475,8 @@ def make_record(
         status = derive_codex_status(rec.config or {})
     elif platform == "claude":
         status = derive_claude_status(name, rec.config, overlays, registered=registered, reference_type=reference_type)
+    elif platform == "antigravity":
+        status = ("enabled_implicit", "registered in Antigravity mcp_config.json", None, None, False)
     elif platform == "shared":
         status = derive_shared_status()
     else:
@@ -504,6 +522,86 @@ def parse_mcp_json_source(
         )
     src.servers_found = len(records)
     return src, records
+
+
+def parse_antigravity_mcp_source(
+    path: Path,
+    *,
+    scope: str,
+    scope_label: str,
+    plugin_enabled: bool = True,
+) -> tuple[SourceRecord, list[ServerRecord]]:
+    """Parse an Antigravity CLI mcp_config.json. A 0-byte file is zero servers.
+
+    A plugin file is parsed even when its plugin is disabled, but its servers
+    are marked disabled because agy only loads them while the plugin is on.
+    """
+    src = SourceRecord(path, "antigravity", "antigravity_mcp_json", scope, exists=path.is_file())
+    data, error = read_json_object(path)
+    if error and error != "empty file":
+        src.error = error
+        return src, []
+    src.parse_ok = src.exists
+    records = []
+    for name, config in mcp_servers_from_json(data or {}).items():
+        if not name.strip() or not agy.mcp_server(config):
+            src.parse_ok = False
+            src.error = "invalid MCP server definition"
+            continue
+        records.append(make_record(
+            name=mask_secrets(name.strip()), platform="antigravity", scope=scope,
+            scope_label=scope_label, source_file=path, source_kind=src.source_kind,
+            config={k: config[k] for k in ("command", "args", "env", "headers", "url", "serverUrl")
+                    if k in config},
+        ))
+    src.servers_found = len(records)
+    if not plugin_enabled:
+        for rec in records:
+            rec.effective_status = "disabled"
+            rec.status_basis = "Antigravity plugin is disabled"
+            rec.explicit_disable = True
+    return src, records
+
+
+def scan_antigravity(home: Path, roots: list[Path] | None) -> tuple[list[SourceRecord], list[ServerRecord]]:
+    config_dir = home / ".gemini" / "config"
+    cli = home / ".gemini" / "antigravity-cli"
+    src, records = parse_antigravity_mcp_source(config_dir / "mcp_config.json", scope="user", scope_label="global")
+    sources = [src]
+    data, _ = read_json_object(config_dir / "config.json")
+    flags = (data or {}).get("plugins")
+    seen = set()
+
+    def visit(plugin: Path, scope: str) -> None:
+        path = plugin / "mcp_config.json"
+        if not path.is_file() or path in seen:
+            return
+        seen.add(path)
+        enabled = agy.plugin_enabled(plugin.name, agy.plugin_manifest(plugin), flags if isinstance(flags, dict) else {})
+        source, rows = parse_antigravity_mcp_source(
+            path, scope=scope, scope_label=f"plugin:{plugin.name}", plugin_enabled=enabled,
+        )
+        sources.append(source)
+        records.extend(rows)
+
+    for plugin in agy.subdirs(config_dir / "plugins") + agy.subdirs(cli / "builtin" / "plugins"):
+        visit(plugin, "user")
+    for base in (config_dir, cli):
+        for plugin in agy.registered_plugins(base, base, home):
+            visit(plugin, "user")
+    if roots is not None:
+        settings, _ = read_json_object(cli / "settings.json")
+        trusted = (settings or {}).get("trustedWorkspaces")
+        workspaces = list(roots)
+        if isinstance(trusted, list):
+            for raw in trusted:
+                path = agy.local_path(raw, home, home)
+                if path and path.is_dir():
+                    workspaces.append(path)
+        for folder in agy.workspace_dirs(workspaces):
+            for plugin in agy.subdirs(folder / "plugins") + agy.registered_plugins(folder, folder.parent, home):
+                visit(plugin, "project")
+    return sources, records
 
 
 def _overlay_set(data: dict[str, Any], key: str) -> set[str]:
@@ -916,8 +1014,12 @@ def collect_inventory(
     appdata = appdata or Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
 
     sources, records = scan_fixed_paths(home, appdata)
+    roots = repo_roots if repo_roots is not None else default_repo_roots(home)
+    agy_sources, agy_records = scan_antigravity(home, roots if include_repo_roots else None)
+    sources.extend(agy_sources)
+    records.extend(agy_records)
     if include_repo_roots:
-        root_sources, root_records = scan_repo_roots(repo_roots if repo_roots is not None else default_repo_roots(home))
+        root_sources, root_records = scan_repo_roots(roots)
         sources.extend(root_sources)
         records.extend(root_records)
 

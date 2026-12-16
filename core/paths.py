@@ -15,9 +15,15 @@ Override units (homes; subpaths derive):
     cursor_projects -> cursor_projects      (no env var)
     cursor_db       -> cursor_db            (no env var)
     grok            -> grok_home            (env: GROK_HOME)
+    antigravity     -> antigravity_home     (no env var)
 
 Safe source labels (never expose the resolved value):
     default | cli | config | env:CLAUDE_CONFIG_DIR | env:CODEX_HOME | env:GROK_HOME
+
+Antigravity CLI (`agy`) keeps its data in `<home>` (default
+`~/.gemini/antigravity-cli`) and shares a global config dir with sibling tools at
+`~/.gemini/config`. The config dir derives from the home's parent, so overriding
+`antigravity_home` moves both.
 
 Project-scoped Grok config (`<git-root>/.grok/config.toml`) has no env var or CLI
 override; it is resolved on demand from the current working directory via
@@ -37,6 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import agy
 import compressed
 from common import APPDATA, USERPROFILE, sha256_short
 
@@ -47,6 +54,7 @@ OVERRIDE_KEYS = (
     "cursor_projects",
     "cursor_db",
     "grok_home",
+    "antigravity_home",
     "vscode_root",
 )
 ENV_VARS = {
@@ -55,7 +63,7 @@ ENV_VARS = {
     "grok_home": "GROK_HOME",
 }
 # Source label per override unit, set during resolution.
-_SOURCE_UNITS = ("claude", "codex", "cursor_projects", "cursor_db", "grok", "vscode")
+_SOURCE_UNITS = ("claude", "codex", "cursor_projects", "cursor_db", "grok", "antigravity", "vscode")
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "paths.json"
 
@@ -93,7 +101,19 @@ class ToolPaths:
     vscode_global_storage: Path = APPDATA / "Code" / "User" / "globalStorage"
     vscode_workspace_storage: Path = APPDATA / "Code" / "User" / "workspaceStorage"
     vscode_logs: Path = APPDATA / "Code" / "logs"
-    # Safe source label per override unit (claude|codex|cursor_projects|cursor_db|grok|vscode)
+    # Antigravity CLI (agy). Config dir is shared with other ~/.gemini tools.
+    antigravity_home: Path = USERPROFILE / ".gemini" / "antigravity-cli"
+    antigravity_brain: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "brain"
+    antigravity_conversations: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "conversations"
+    antigravity_settings: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "settings.json"
+    antigravity_summaries_db: Path = (
+        USERPROFILE / ".gemini" / "antigravity-cli" / "conversation_summaries.db"
+    )
+    antigravity_history: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "history.jsonl"
+    antigravity_logs: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "log"
+    antigravity_cache: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "cache"
+    antigravity_config_dir: Path = USERPROFILE / ".gemini" / "config"
+    # Safe source label per override unit (claude|codex|cursor_projects|cursor_db|grok|antigravity|vscode)
     sources: dict[str, str] = field(default_factory=dict)
 
 
@@ -117,8 +137,8 @@ def _load_config(config_path: Path | str | None) -> tuple[dict, Path | None]:
             return {}, None
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"Error: malformed paths config {path}: {exc}", file=sys.stderr)
         raise SystemExit(2)
 
@@ -162,6 +182,8 @@ def _default_for(unit: str) -> Path:
         return APPDATA / "Cursor" / "User" / "globalStorage" / "state.vscdb"
     if unit == "grok_home":
         return USERPROFILE / ".grok"
+    if unit == "antigravity_home":
+        return USERPROFILE / ".gemini" / "antigravity-cli"
     if unit == "vscode_root":
         return APPDATA / "Code"
     raise ValueError(unit)
@@ -192,6 +214,13 @@ def resolve_grok_project_config(start: Path | None = None) -> Path | None:
     return root / ".grok" / "config.toml"
 
 
+def _agy_config_dir(agy_home: Path, source: str) -> Path:
+    """Shared global config dir (`<gemini root>/config`) next to the Antigravity home."""
+    if source == "default":
+        return USERPROFILE / ".gemini" / "config"
+    return agy_home.parent / "config"
+
+
 def resolve_tool_paths(
     cli_overrides: dict | None = None,
     config_path: Path | str | None = None,
@@ -211,6 +240,7 @@ def resolve_tool_paths(
     cursor_projects, cursor_proj_src = _pick("cursor_projects", cli, config, None)
     cursor_db, cursor_db_src = _pick("cursor_db", cli, config, None)
     grok_home, grok_src = _pick("grok_home", cli, config, os.environ.get("GROK_HOME"))
+    agy_home, agy_src = _pick("antigravity_home", cli, config, None)
     vscode_root, vscode_src = _pick("vscode_root", cli, config, None)
 
     paths = ToolPaths(
@@ -231,6 +261,15 @@ def resolve_tool_paths(
         grok_logs=grok_home / "logs",
         grok_auth=grok_home / "auth.json",
         grok_project_config=resolve_grok_project_config(),
+        antigravity_home=agy_home,
+        antigravity_brain=agy_home / "brain",
+        antigravity_conversations=agy_home / "conversations",
+        antigravity_settings=agy_home / "settings.json",
+        antigravity_summaries_db=agy_home / "conversation_summaries.db",
+        antigravity_history=agy_home / "history.jsonl",
+        antigravity_logs=agy_home / "log",
+        antigravity_cache=agy_home / "cache",
+        antigravity_config_dir=_agy_config_dir(agy_home, agy_src),
         vscode_root=vscode_root,
         vscode_settings=vscode_root / "User" / "settings.json",
         vscode_global_storage=vscode_root / "User" / "globalStorage",
@@ -242,6 +281,7 @@ def resolve_tool_paths(
             "cursor_projects": cursor_proj_src,
             "cursor_db": cursor_db_src,
             "grok": grok_src,
+            "antigravity": agy_src,
             "vscode": vscode_src,
         },
     )
@@ -263,6 +303,7 @@ def _warn_missing_explicit_overrides(paths: ToolPaths, cli: dict, config: dict) 
         "cursor_projects": paths.cursor_projects,
         "cursor_db": paths.cursor_db,
         "grok_home": paths.grok_home,
+        "antigravity_home": paths.antigravity_home,
         "vscode_root": paths.vscode_root,
     }
     for unit in explicit:
@@ -284,7 +325,9 @@ def _scan_dir(path: Path, pattern: str = "*.jsonl") -> tuple[bool, int, str | No
     if path.is_file():
         ts = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d")
         return True, 1, ts
-    if pattern == "*.jsonl":
+    if pattern == "transcript.jsonl":
+        files = [file for logs in path.glob("*/.system_generated/logs") for file in agy.transcript_files(logs)]
+    elif pattern == "*.jsonl":
         # Also counts Codex's compressed rollouts (*.jsonl.zst). A plain file
         # and its .jsonl.zst twin count once. Compression keeps the mtime.
         files = compressed.jsonl_files(path, pattern)
@@ -306,6 +349,7 @@ _DATA_PATHS = {
     "cursor_appdata_mcp": ("cursor_appdata_mcp", "cursor_db", "mcp.json"),
     "shared_mcp": ("shared_mcp", "cursor_projects", "mcp.json"),
     "grok_sessions": ("grok_sessions", "grok", "summary.json"),
+    "antigravity_brain": ("antigravity_brain", "antigravity", "transcript.jsonl"),
     "vscode_settings": ("vscode_settings", "vscode", "settings.json"),
     "vscode_chat_sessions": ("vscode_workspace_storage", "vscode", "*.jsonl"),
 }
@@ -316,7 +360,10 @@ def detected(paths: ToolPaths) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for name, (attr, unit, pattern) in _DATA_PATHS.items():
         target: Path = getattr(paths, attr)
-        ok, count, newest = _scan_dir(target, pattern)
+        try:
+            ok, count, newest = _scan_dir(target, pattern)
+        except (OSError, OverflowError, ValueError):
+            ok, count, newest = False, 0, None
         out[name] = {
             "detected": ok,
             "file_count": count,
@@ -359,12 +406,17 @@ def add_path_args(parser: argparse.ArgumentParser) -> None:
     )
     group.add_argument("--grok-home", default=None, help="Grok Build home dir (default ~/.grok)")
     group.add_argument(
+        "--antigravity-home",
+        default=None,
+        help="Antigravity CLI (agy) home dir (default ~/.gemini/antigravity-cli)",
+    )
+    group.add_argument(
         "--vscode-root",
         default=None,
         help="VS Code data dir for Copilot/AI extension audit (default %%APPDATA%%/Code)",
     )
     group.add_argument(
-        "--paths-config", default=None, help="JSON file overriding any of the five roots"
+        "--paths-config", default=None, help="JSON file overriding tool roots"
     )
 
 
@@ -376,6 +428,7 @@ def overrides_from_args(args: argparse.Namespace) -> dict:
         "cursor_projects": getattr(args, "cursor_projects", None),
         "cursor_db": getattr(args, "cursor_db", None),
         "grok_home": getattr(args, "grok_home", None),
+        "antigravity_home": getattr(args, "antigravity_home", None),
         "vscode_root": getattr(args, "vscode_root", None),
     }
 
@@ -400,5 +453,6 @@ def paths_to_cli_args(paths: ToolPaths) -> list[str]:
         "--cursor-projects", str(paths.cursor_projects),
         "--cursor-db", str(paths.cursor_db),
         "--grok-home", str(paths.grok_home),
+        "--antigravity-home", str(paths.antigravity_home),
         "--vscode-root", str(paths.vscode_root),
     ]

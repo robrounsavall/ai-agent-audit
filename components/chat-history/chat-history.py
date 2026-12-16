@@ -4,7 +4,7 @@ Chat history exporter and evidence collector.
 Usage:
     python chat-history.py --evidence-root ./audit-run [--raw-root ./raw] [--include-tool-details] [--dry-run]
 
-Writes raw markdown under <raw-root>/chat-history/{claude,codex,cursor,cursor-composer,grok,copilot}/YYYY-MM-DD.md
+Writes raw markdown under <raw-root>/chat-history/{claude,codex,cursor,cursor-composer,grok,antigravity,copilot}/YYYY-MM-DD.md
 and emits evidence/chat-history.json with counts, sizes, and secret-hit findings only.
 """
 
@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
+import agy
 import compressed
 import paths
 import wsl
@@ -33,6 +34,7 @@ from common import (
     hit_context,
     make_envelope,
     make_finding,
+    read_json_object,
     redact_sample,
     redaction_disabled,
     resolve_raw_root,
@@ -40,7 +42,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # Kept beside raw/chat-history, not inside it: pii-scan and secrets-scan walk
 # that folder, and a list of the values found there would be scanned again.
@@ -163,7 +165,7 @@ def parse_iso(s):
         if dt.tzinfo is not None:
             dt = dt.astimezone().replace(tzinfo=None)
         return dt
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError, OSError):
         return None
 
 
@@ -1080,6 +1082,85 @@ def collect_grok(buckets, include_tool_details, root, problems=None):
                 add_entry(buckets, fallback_ts, "Grok", role, text, str(jsonl), workspace)
 
 
+_AGY_USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+
+
+def _agy_workspace_labels(brain_root):
+    """Conversation id -> workspace folder name, from cache/last_conversations.json."""
+    labels = {}
+    cache = brain_root.parent / "cache" / "last_conversations.json"
+    data, _ = read_json_object(cache)
+    if not isinstance(data, dict):
+        return labels
+    for workspace, conversation_id in data.items():
+        if isinstance(workspace, str) and isinstance(conversation_id, str):
+            name = re.split(r"[\\/]+", workspace.rstrip("\\/"))[-1]
+            labels.setdefault(conversation_id, name)
+    return labels
+
+
+def _agy_lines(path, problems):
+    try:
+        with path.open(encoding="utf-8-sig") as stream:
+            yield from stream
+    except (OSError, UnicodeDecodeError):
+        if problems is not None:
+            problems.append("unreadable")
+
+
+def collect_antigravity(buckets, include_tool_details, root, problems=None):
+    """
+    Antigravity CLI (agy) brain/<conversation>/.system_generated/logs/transcript.jsonl.
+
+    Records carry step_index, source, type (USER_INPUT, PLANNER_RESPONSE,
+    other step types), created_at (ISO UTC) and content. User prompts arrive
+    wrapped in <USER_REQUEST>. Other step types are tool activity and are kept
+    only with --include-tool-details. The conversations/*.db files and
+    conversation_summaries.db are protobuf or index data and are not read here.
+    """
+    if not root.exists():
+        return
+    labels = _agy_workspace_labels(root)
+    try:
+        conversation_dirs = sorted(p for p in root.iterdir() if p.is_dir())
+    except OSError:
+        return
+    for conversation_dir in conversation_dirs:
+        logs_dir = conversation_dir / ".system_generated" / "logs"
+        workspace = labels.get(conversation_dir.name, "")
+        for jsonl in agy.transcript_files(logs_dir):
+            try:
+                fallback_ts = datetime.fromtimestamp(jsonl.stat().st_mtime)
+            except (OSError, OverflowError, ValueError):
+                continue
+            for raw in _agy_lines(jsonl, problems):
+                obj = _json_object(raw)
+                if obj is None:
+                    continue
+                try:
+                    kind = str(obj.get("type") or "")
+                    text = obj.get("content")
+                    if not isinstance(text, str) or not text.strip():
+                        continue
+                    if kind == "USER_INPUT":
+                        role = "user"
+                        match = _AGY_USER_REQUEST_RE.search(text)
+                        if match:
+                            text = match.group(1)
+                    elif kind == "PLANNER_RESPONSE":
+                        role = "assistant"
+                    elif include_tool_details:
+                        role = "tool"
+                    else:
+                        continue
+                    stamp = obj.get("created_at")
+                    ts = parse_iso(stamp) if isinstance(stamp, str) and not stamp.startswith("0001-") else None
+                    ts = ts or fallback_ts
+                    add_entry(buckets, ts, "Antigravity", role, text, str(jsonl), workspace)
+                except (TypeError, ValueError, AttributeError, RecursionError):
+                    continue
+
+
 def cursor_workspace_label(slug):
     m = re.search(r"cursor-projects-(.+)$", slug)
     return m.group(1) if m else slug
@@ -1263,6 +1344,7 @@ def build_evidence(
         str(tp.cursor_projects),
         str(tp.cursor_db),
         str(tp.grok_sessions),
+        str(tp.antigravity_brain),
     ]
     scope_hash = compute_scope_hash(scanned)
     platform_detected = any(Path(p).exists() for p in scanned)
@@ -1481,6 +1563,14 @@ def main():
                 b, args.include_tool_details, tp.grok_sessions, problems=parse_problems
             ),
             "grok",
+        ),
+        (
+            "Antigravity",
+            defaultdict(list),
+            lambda b: collect_antigravity(
+                b, args.include_tool_details, tp.antigravity_brain, problems=parse_problems
+            ),
+            "antigravity",
         ),
         (
             "Copilot",
