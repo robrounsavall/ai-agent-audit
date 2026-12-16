@@ -49,6 +49,10 @@
 .PARAMETER Operator
     Name shown on the briefing. Synthetic default is "Demo operator".
 
+.PARAMETER Lang
+    Briefing language: en (default) or es. Passed to build-briefing.py as
+    --lang only when it is not en.
+
 .EXAMPLE
     .\scripts\build-draft-report.ps1 -EvidenceRoot C:\scans\2026-10-07 -Previous C:\scans\2026-10-01 -Out C:\scans\2026-10-07\briefing\report-v2.html -OtelFile C:\exports\otel.json -SplunkExport C:\exports\cursor-usage.csv
 
@@ -72,7 +76,10 @@ param(
 
     [string]$Customer,
 
-    [string]$Operator
+    [string]$Operator,
+
+    [ValidateSet("en", "es")]
+    [string]$Lang = "en"
 )
 
 Set-StrictMode -Version Latest
@@ -171,6 +178,7 @@ try {
     )
     if ($Customer) { $briefArgs += @("--customer", $Customer) }
     if ($Operator) { $briefArgs += @("--operator", $Operator) }
+    if ($Lang -ne "en") { $briefArgs += @("--lang", $Lang) }
     & $Python @briefArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Briefing build failed (exit $LASTEXITCODE)." -ForegroundColor Red
