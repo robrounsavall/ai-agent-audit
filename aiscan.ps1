@@ -109,6 +109,11 @@
     Operator name shown on the briefing hero and attestation. Passed to
     build-briefing.py as --operator.
 
+.PARAMETER Lang
+    Language of the HTML briefing: en (default) or es (Spanish). Passed to
+    build-briefing.py as --lang only when it is not en. Technical identifiers,
+    file paths, commands, and tool names stay as recorded.
+
 .PARAMETER IncludeRunResult
     cloud-agents only. Store the latest run's result text in evidence. Off by
     default because that text can contain source code or secrets. When set,
@@ -202,6 +207,10 @@
     .\aiscan.ps1 all -Here -Briefing -Customer "Acme Corp" -Operator "Jane Doe"
 
 .EXAMPLE
+    .\aiscan.ps1 all -Here -Briefing -Lang es
+    Builds the HTML briefing in Spanish. Evidence files are unchanged.
+
+.EXAMPLE
     $env:CURSOR_API_KEY = "crsr_..."
     .\aiscan.ps1 cloud-agents -OutDir C:\scans\today
     Opt-in inventory of Cursor cloud agents. Not part of 'all'.
@@ -272,6 +281,9 @@ param(
     [string]$Customer,
 
     [string]$Operator,
+
+    [ValidateSet("en", "es")]
+    [string]$Lang = "en",
 
     [switch]$IncludeRunResult,
 
@@ -861,6 +873,7 @@ function Invoke-AiscanBriefing {
     elseif ($AgentMode) { $briefingArgs += "--mask-secrets" }
     if ($Customer) { $briefingArgs += @("--customer", $Customer) }
     if ($Operator) { $briefingArgs += @("--operator", $Operator) }
+    if ($Lang -ne "en") { $briefingArgs += @("--lang", $Lang) }
     try {
         & $Python @briefingArgs
         $code = $LASTEXITCODE

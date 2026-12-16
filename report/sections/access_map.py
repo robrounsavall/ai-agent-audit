@@ -294,7 +294,7 @@ def render_access_map_section(envelopes: dict[str, dict]) -> str:
         <span class="kicker-label">CROSS-AGENT ACCESS</span>
       </div>
       <h2 class="h2">{_esc(grid["headline"])}</h2>
-      <p class="sub">What each agent on this machine or account can actually do, read only from the evidence envelopes. Unknown means that evidence cannot tell.</p>
+      <p class="sub">What each agent on this machine or account can do, read only from the evidence envelopes. Unknown means that evidence cannot tell.</p>
     </header>
     <ul class="access-legend">
       <li><span class="pill critical">yes</span> recorded capability (approval: auto-approve or bypass)</li>

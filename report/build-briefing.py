@@ -15,7 +15,7 @@ section kickers. Structural change worth flagging:
 
 Usage:
     python build-briefing.py --evidence-root <path> --out <html-path> \\
-        [--customer <name>] [--operator <name>]
+        [--customer <name>] [--operator <name>] [--lang en|es]
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from access_map import build_access_map  # noqa: E402
 from briefing_template import REPORT_V2_CSS, REPORT_V2_JS  # noqa: E402
 import common as _common  # noqa: E402
 import finding_detail  # noqa: E402
+import i18n  # noqa: E402
 from common import (  # noqa: E402
     DERIVED_EVIDENCE_STEMS,
     SECRET_HIT_TITLE_RE as _SECRET_TITLE_RE,
@@ -4302,7 +4303,10 @@ def build_html(
     local_links: bool = False,
     show_secrets: bool | None = None,
     mask_secrets: bool = False,
+    lang: str = i18n.DEFAULT_LANG,
 ) -> str:
+    # Raises ValueError for an unsupported language before any work is done.
+    lang = i18n.normalize_lang(lang)
     # Default briefing shows values. --local-links alone keeps them masked.
     # --mask-secrets (and AISCAN_REDACT / -Redact) always masks them.
     if mask_secrets:
@@ -4591,7 +4595,7 @@ def build_html(
     </div>
   </header>"""
     html_doc = f"""<!doctype html>
-<html lang="en">
+<html lang="{i18n.t('meta.html_lang', lang)}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -4625,7 +4629,8 @@ def build_html(
 </body>
 </html>
 """
-    return number_section_kickers(html_doc)
+    # The page is built in English. Other languages swap the visible text last.
+    return i18n.translate_html(number_section_kickers(html_doc), lang)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -4652,6 +4657,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Keep matched values out of the briefing even when redaction is off. "
         "Used by -AgentMode. -Redact already implies this.",
     )
+    parser.add_argument(
+        "--lang",
+        choices=i18n.SUPPORTED_LANGS,
+        default=i18n.DEFAULT_LANG,
+        help="Briefing language: en (default) or es (Spanish). Evidence files stay as recorded.",
+    )
     return parser
 
 
@@ -4668,6 +4679,7 @@ def main(argv: list[str] | None = None) -> int:
             local_links=args.local_links,
             show_secrets=True if args.show_secrets else None,
             mask_secrets=args.mask_secrets,
+            lang=args.lang,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
