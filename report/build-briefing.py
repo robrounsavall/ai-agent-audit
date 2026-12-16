@@ -104,7 +104,9 @@ SUPPORTED_MAJOR = 1
 # The stem list lives in core/common.py so the summary and scan diff share it.
 _NON_COLLECTOR_ENVELOPES = set(DERIVED_EVIDENCE_STEMS)
 
-PLATFORM_COLLECTORS = ("claude", "cowork", "cursor", "codex", "vscode", "grok", "grok-bot")
+PLATFORM_COLLECTORS = (
+    "claude", "cowork", "cursor", "codex", "vscode", "grok", "grok-bot", "antigravity",
+)
 
 # The copilot collector (v1.0.0) was replaced by the vscode surface collector.
 # Older evidence folders still carry copilot.json; load it under the new key so
@@ -131,6 +133,7 @@ TOOL_LABELS = {
     "vscode": "VS Code / Copilot",
     "grok": "Grok Build",
     "grok-bot": "Grok Bot",
+    "antigravity": "Antigravity CLI",
     "chat-history": "Chat History",
     "secrets-scan": "Secrets Scan",
     "git-posture": "Git Posture",
@@ -155,6 +158,10 @@ COLLECTOR_PURPOSES = {
     "grok-bot": (
         "Grok Bot posture",
         "Grok Bot desktop presence, secrets-store and lockfile signals",
+    ),
+    "antigravity": (
+        "Antigravity CLI posture",
+        "Antigravity CLI (agy) settings, permissions, MCP servers, plugin hooks, and conversation metadata",
     ),
     "secrets-scan": ("Secrets scan", "Secret scanner run over chat exports and repo roots"),
     "discovery": ("Discovery", "Local tool path and capability discovery"),
@@ -312,6 +319,8 @@ _TOOL_ALIASES = {
     "codex": "Codex Desktop",
     "claude": "Claude Code",
     "grok": "Grok Build",
+    "antigravity": "Antigravity CLI",
+    "agy": "Antigravity CLI",
     "cursor": "Cursor",
 }
 
@@ -872,7 +881,9 @@ def severity_counts(findings: list[dict[str, Any]]) -> Counter[str]:
     return counts
 
 
-CHAT_HISTORY_TOOL_KEYS = ("claude", "codex", "cursor", "cursor-composer", "grok", "copilot")
+CHAT_HISTORY_TOOL_KEYS = (
+    "claude", "codex", "cursor", "cursor-composer", "grok", "antigravity", "copilot",
+)
 
 
 def _chat_per_tool_breakdown_exists(chat_sum: dict[str, Any]) -> bool:
@@ -944,6 +955,8 @@ def _approval_evidence_cell(
         str(summary.get("permission_mode") or "").lower() == "always-approve"
         or bool(summary.get("yolo"))
     ):
+        return "bypassed"
+    if platform == "antigravity" and str(summary.get("tool_permission") or "").lower() == "always-proceed":
         return "bypassed"
     if platform == "claude" and allow_cnt:
         return "settings only"
@@ -1110,7 +1123,7 @@ def build_tools_table(
                 extra = f"{findings_n} posture findings"
             elif key == "cursor":
                 extra = "local state found"
-            elif key == "grok":
+            elif key in ("grok", "antigravity"):
                 extra = "session metadata found"
             elif key == "vscode":
                 extra = "settings found"
@@ -1287,6 +1300,9 @@ def _tool_last_used(key: str, envelopes: dict[str, dict[str, Any]]) -> str:
         return newest("cursor_projects", "cursor_db")
     if key == "grok":
         return newest("grok_sessions")
+    if key == "antigravity":
+        recorded = str(((envelopes.get(key) or {}).get("summary") or {}).get("newest_activity") or "")
+        return recorded[:10] or newest("antigravity_brain")
     if key == "grok-bot":
         return str(
             ((envelopes.get(key) or {}).get("summary") or {}).get("newest_local_activity")
@@ -2030,7 +2046,9 @@ class EvidenceContext:
             if not entity or not file:
                 continue
             shown_entity = entity if _ENTITY_RE.fullmatch(entity) else ""
-            if "sample_redacted" in row:
+            if finding_detail.private_source(file):
+                sample = ""
+            elif "sample_redacted" in row:
                 sample = (row.get("sample_redacted") or "").strip()
                 if sample and not _looks_redacted(sample):
                     sample = redact_sample(sample, entity)
@@ -2580,6 +2598,8 @@ def _render_codex_allow_rules_summary(platform: str, rules: list[dict[str, Any]]
 def _mcp_rule_parts(rule: dict[str, Any]) -> tuple[str, str | None]:
     text = str(rule.get("rule") or rule.get("command_or_tool_redacted") or "")
     if text.startswith("mcp__"):
+        if rule.get("platform") == "antigravity":
+            return text[5:], None
         parts = text.split("__")
         server = parts[1] if len(parts) > 1 and parts[1] else text
         tool = parts[2] if len(parts) > 2 and parts[2] else None
@@ -2962,6 +2982,47 @@ def _render_grok_state_summary(summary: dict[str, Any]) -> str:
       </div>"""
 
 
+def _render_antigravity_state_summary(summary: dict[str, Any]) -> str:
+    if not summary:
+        return ""
+    chips = [
+        ("Tool permission", str(summary.get("tool_permission") or "unset")),
+        ("Agent mode", str(summary.get("agent_mode") or "default")),
+        ("Outside workspace", "yes" if summary.get("allow_non_workspace_access") else "no"),
+        ("Sandbox setting", "enabled" if summary.get("terminal_sandbox_enabled") else "not enabled"),
+        ("Artifact review", str(summary.get("artifact_review_policy") or "unset")),
+        ("Conversations", str(_as_int(summary.get("conversation_count")))),
+        ("Steps", str(_as_int(summary.get("total_steps")))),
+        ("Transcript size", _format_byte_size(_as_int(summary.get("transcript_bytes")))),
+        ("Prompt-history records", str(_as_int(summary.get("prompt_history_records")))),
+        ("Account type", str(summary.get("account_type") or "unknown")),
+        ("MCP servers", str(_as_int(summary.get("mcp_servers")))),
+        ("Plugins on / off", f"{_as_int(summary.get('plugins_enabled'))} / {_as_int(summary.get('plugins_disabled'))}"),
+        ("Hook commands", str(_as_int(summary.get("hook_commands")))),
+        ("Plugin sidecars", str(_as_int(summary.get("plugin_sidecars")))),
+    ]
+    small_attr = ' class="small-value"'
+    chip_html = "".join(
+        f"<div class='mode-chip'><span>{_esc(label)}</span>"
+        f"<strong{small_attr if len(str(value)) > 24 else ''}>{_esc(value)}</strong></div>"
+        for label, value in chips
+    )
+    note = (
+        "Inventory from the agy settings.json, the shared ~/.gemini/config MCP and plugin files, "
+        "conversation_summaries.db, and the brain folders. Conversation text, titles and prompts "
+        "stay out of evidence. Deny rules override ask rules, which override allows and execution defaults. "
+        "With agentMode unspecified, recent versions can start in auto mode where available."
+    )
+    return f"""<div class="telemetry-summary">
+        <div class="rule-group-head">
+          <h4>Antigravity CLI local permission state</h4>
+          <span class="meta">settings.json + mcp_config.json + conversations</span>
+        </div>
+        <p class="surface-note">{_esc(note)}</p>
+        <div class="mode-grid">{chip_html}</div>
+      </div>"""
+
+
 def _render_claude_wsl_summary(summary: dict[str, Any]) -> str:
     """Claude Code homes found inside running WSL distros (claude 1.5.0+)."""
     homes = summary.get("wsl_homes")
@@ -3140,6 +3201,8 @@ def render_permissions_section(envelopes: dict[str, dict[str, Any]]) -> str:
             state_early = _render_grok_state_summary(env.get("summary") or {})
         elif platform == "grok-bot":
             state_early = _render_grok_bot_state_summary(env.get("summary") or {})
+        elif platform == "antigravity":
+            state_early = _render_antigravity_state_summary(env.get("summary") or {})
         elif platform == "vscode":
             state_early = _render_vscode_state_summary(env.get("summary") or {})
         if not rules:
@@ -3280,6 +3343,8 @@ def render_permissions_section(envelopes: dict[str, dict[str, Any]]) -> str:
             state_html = _render_cursor_state_summary(env.get("summary") or {})
         elif platform == "grok":
             state_html = _render_grok_state_summary(env.get("summary") or {})
+        elif platform == "antigravity":
+            state_html = _render_antigravity_state_summary(env.get("summary") or {})
         elif platform == "vscode":
             state_html = _render_vscode_state_summary(env.get("summary") or {})
         elif platform == "claude":
@@ -3451,6 +3516,7 @@ def per_tool_chat_stats(chat_env: dict[str, Any] | None) -> list[dict[str, Any]]
         "cursor": _tool_display_name("cursor"),
         "cursor-composer": _tool_display_name("cursor-composer"),
         "grok": _tool_display_name("grok"),
+        "antigravity": _tool_display_name("antigravity"),
     }
     rows: list[dict[str, Any]] = []
     for tool, label in tool_labels.items():

@@ -191,6 +191,23 @@ class TestParsing(unittest.TestCase):
 
 
 class TestCollectWithBetterleaks(unittest.TestCase):
+    def test_agy_samples_excluded_for_native_and_exported_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chat-history").mkdir()
+            history = root / "custom" / "history.jsonl"
+            history.parent.mkdir()
+            history.touch()
+            result = [{"RuleID": "generic", "File": "antigravity/day.md",
+                       "Secret": "SENTINEL-SECRET-WITH-A-LONG-TAIL"}]
+            with mock.patch.object(ss, "find_scanner", return_value=("gitleaks", "gitleaks")), \
+                    mock.patch.object(ss, "run_gitleaks", return_value=(result, None)):
+                env, ok, hits = ss.collect(root, [], root / "out", native_roots=[history])
+            self.assertTrue(ok)
+            self.assertEqual(len(hits), 2)
+            self.assertTrue(all(not h["secret"] for h in hits))
+            self.assertNotIn("SENT", json.dumps(env))
+
     def test_summary_findings_and_csv(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

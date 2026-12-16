@@ -30,6 +30,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from agy import private_source
 from common import mask_secrets, redact_sample
 from remediation import SECRET_ACTIONS, SECRET_LABELS, guidance_for
 
@@ -55,6 +56,7 @@ TOOL_LABELS = {
     "cursor": "Cursor",
     "cursor-composer": "Cursor Composer",
     "grok": "Grok Build",
+    "antigravity": "Antigravity CLI",
     "copilot": "GitHub Copilot",
 }
 
@@ -141,6 +143,12 @@ def describe_path(path: str) -> tuple[str, str]:
         return "Cursor", "agent transcript"
     if "/.grok/sessions/" in norm:
         return "Grok Build", "session file"
+    if "/.gemini/antigravity-cli/" in norm:
+        if "/brain/" in norm:
+            return "Antigravity CLI", "conversation file"
+        if norm.endswith("/history.jsonl"):
+            return "Antigravity CLI", "prompt history"
+        return "Antigravity CLI", "log file"
     if "/workspacestorage/" in norm and "/chatsessions/" in norm:
         return "GitHub Copilot", "chat session"
     return "", "file"
@@ -188,6 +196,8 @@ class HitStore:
             file = (row.get("file") or "").strip()
             if not entity or not file or not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", entity):
                 continue
+            if private_source(file):
+                row = {"line": row.get("line"), "col": row.get("col"), "score": row.get("score")}
             value, masked = _value_from(row, entity)
             line = _num(row.get("line", ""))
             if line == "0":
@@ -217,6 +227,8 @@ class HitStore:
             kind = (row.get("type") or "").strip().lower()
             if not tool or not file or not re.fullmatch(r"[a-z0-9_\-]{1,40}", kind):
                 continue
+            if tool == "antigravity" or private_source(file):
+                row = {key: row.get(key) for key in ("line", "col", "source", "role", "time", "workspace")}
             value, masked = _value_from(row, kind)
             self._chat[tool].append({
                 "kind": kind,
@@ -414,9 +426,10 @@ def render_hits(finding: dict[str, Any], hits: list[dict[str, Any]], ctx: Any, r
         more = ""
         if len(take) < len(members):
             more = f'<p class="ev-more">+{len(members) - len(take)} more locations of this value in {_esc(ctx.text(raw_ref))}</p>'
+        missing = "value omitted by this scan" if first.get("line") else "position not recorded by this scan"
         value_html = (
             f'<code class="hit-secret">{_esc(shown)}</code>' if shown
-            else '<span class="hit-novalue">position not recorded by this scan</span>'
+            else f'<span class="hit-novalue">{missing}</span>'
         )
         copy = ""
         if ctx.reveal and value and not first.get("masked"):

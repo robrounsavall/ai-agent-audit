@@ -111,7 +111,7 @@ class TestSecretHits(unittest.TestCase):
         tp = SimpleNamespace(
             claude_projects=self.raw / "none", codex_sessions=self.raw / "none",
             cursor_projects=self.raw / "none", cursor_db=self.raw / "none",
-            grok_sessions=self.raw / "none",
+            grok_sessions=self.raw / "none", antigravity_brain=self.raw / "none",
         )
         with mock.patch.object(ch.paths, "safe_path_meta", return_value={}):
             env = ch.build_evidence([self.result], self.raw, tp, claude_roots=[self.raw / "none"])

@@ -32,6 +32,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+import agy
 import compressed
 from common import (
     add_base_args,
@@ -663,6 +664,8 @@ def collect(
                 tags=["env_read"],
             )
         )
+    private_roots = [root for root in native_roots or []
+                     if root.name.lower() in {"brain", "log", "history.jsonl", "cli.log"}]
     if native_roots:
         existing_native = [root for root in native_roots if root.exists()]
         targets.extend(scan_targets_excluding(existing_native, skip_roots))
@@ -737,6 +740,10 @@ def collect(
                 ):
                     continue
                 normalized["file"] = compressed.map_back(normalized["file"], staged_map, target)
+                if (agy.private_source(normalized["file"]) or agy.private_source(reported or target)
+                        or any(target.is_relative_to(root) or
+                               (reported and reported.is_relative_to(root)) for root in private_roots)):
+                    normalized["secret"] = ""
                 all_hits.append(normalized)
                 rule_counts[normalized["rule"]] += 1
                 if normalized["file"]:

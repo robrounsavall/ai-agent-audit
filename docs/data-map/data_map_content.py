@@ -142,6 +142,8 @@ COLLECTOR_STATUS = {
 }
 
 
+AGY = ("local", "components/antigravity/antigravity.py", 'def collect(')
+
 HARNESSES = [
     {
         "id": "claude-code",
@@ -692,6 +694,44 @@ HARNESSES = [
         ],
     },
     {
+        "id": "antigravity",
+        "name": "Antigravity CLI (agy)",
+        "short": "Antigravity",
+        "vendor": "Google",
+        "collectors": ["antigravity", "chat-history", "accounts", "pii-scan", "secrets-scan"],
+        "summary": "The CLI stores local data in `~/.gemini/antigravity-cli` and shares the `~/.gemini/config` directory.",
+        "rows": [
+            {
+                "cat": "config",
+                "loc": r"settings.json, ~\.gemini\config, <repo>\.agents",
+                "keeps": "Permission settings, MCP servers, plugins, hooks and sidecars.",
+                "reads": [("antigravity", "parsed", "Reports permissions and enabled plugin capabilities.", [AGY])],
+            },
+            {
+                "cat": "sessions",
+                "loc": r"conversation_summaries.db, conversations\*.db, history.jsonl, cli.log, log",
+                "keeps": "Conversation index, session databases, prompt history and logs.",
+                "reads": [("antigravity", "metadata", "Counts and activity times. No titles, previews or prompts.", [AGY])],
+            },
+            {
+                "cat": "sessions",
+                "loc": r"brain\<id>\.system_generated\logs\transcript*.jsonl",
+                "keeps": "Messages and tool activity.",
+                "reads": [("chat-history", "export", "Text stays under raw/. The briefing omits matched values and context.",
+                           [("local", "components/chat-history/chat-history.py", "def collect_antigravity")]),
+                          ("pii-scan", "metadata", "Scans brain, logs and prompt history alongside secrets-scan.",
+                           [("local", "components/pii-scan/pii-scan.py", "tp.antigravity_history")])],
+            },
+            {
+                "cat": "auth",
+                "loc": r"%APPDATA%\Antigravity\credential-user-scope",
+                "keeps": "Credential store marker.",
+                "reads": [("antigravity", "stat", "Presence only. Sign-in state is unknown.", [AGY])],
+            },
+        ],
+        "cannot": [("Session flags, OS keyring contents and remote activity.", [AGY])],
+    },
+    {
         "id": "grok-build",
         "name": "Grok Build (CLI)",
         "short": "Grok Build",
@@ -818,7 +858,7 @@ CROSS_CUTTING = [
     {
         "name": "accounts",
         "status": "all",
-        "what": "Signed-in identity per tool: Claude Code, Codex, Cursor, Copilot, Grok CLI, Grok Bot, git, gh, plus MCP auth "
+        "what": "Signed-in identity per tool: Claude Code, Codex, Cursor, Copilot, Grok CLI, Grok Bot, Antigravity CLI, git, gh, plus MCP auth "
                 "method and whether `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY` or `CURSOR_API_KEY` is set.",
         "out": "evidence/accounts.json with an `accounts[]` array and fixed `limits` sentences. No raw/ output.",
         "safety": "No token, key, password or cookie values; no credential-store decryption; no network.",
@@ -829,7 +869,7 @@ CROSS_CUTTING = [
     {
         "name": "chat-history",
         "status": "all",
-        "what": "Exports Claude, Codex, Cursor, Cursor Composer, Grok and VS Code Copilot chats to dated Markdown.",
+        "what": "Exports Claude, Codex, Cursor, Cursor Composer, Grok, Antigravity and VS Code Copilot chats to dated Markdown.",
         "out": "raw/chat-history/<tool>/YYYY-MM-DD.md (local only) plus counts, sizes, retention and secret-hit findings in evidence.",
         "safety": "Evidence never carries transcript text. raw/ is never redacted, even with -Redact.",
         "cites": [C("components/chat-history/chat-history.py", 1, 8, "raw markdown"),
@@ -911,11 +951,12 @@ INVENTORY = [
     ("cursor", "1.4.0", C("components/cursor/cursor.py", 38, 38, "1.4.0"), "all", "paths, repo roots", "none", "—"),
     ("codex", "1.4.0", C("components/codex/codex.py", 47, 47, "1.4.0"), "all", "paths", "none", "—"),
     ("vscode", "1.1.0", C("components/vscode/vscode.py", 47, 47, "1.1.0"), "all", "paths, repo roots", "none", "—"),
-    ("chat-history", "1.3.0", C("components/chat-history/chat-history.py", 39, 39, "1.3.0"), "all", "paths", "none", "raw/chat-history/"),
+    ("chat-history", "1.7.0", ("local", "components/chat-history/chat-history.py", "1.7.0"), "all", "paths", "none", "raw/chat-history/"),
     ("git-posture", "1.1.0", C("components/git-posture/git-posture.py", 38, 38, "1.1.0"), "all", "repo roots", "none via aiscan.ps1 (gh only with --allow-gh)", "—"),
     ("secrets-scan", "1.1.0", C("components/secrets-scan/secrets-scan.py", 52, 52, "1.1.0"), "all", "repo roots, raw/", "none (validation forced off)", "raw/secrets-scan/"),
     ("grok", "1.3.0", C("components/grok/grok.py", 41, 41, "1.3.0"), "all", "paths, repo roots", "none", "—"),
     ("grok-bot", "1.1.0", C("components/grok-bot/grok-bot.py", 39, 39, "1.1.0"), "all", "own root", "none", "—"),
+    ("antigravity", "1.0.0", AGY, "all", "paths, repo roots", "none", "—"),
     ("pii-scan", "1.3.1", C("components/pii-scan/pii-scan.py", 72, 72, "1.3.1"), "all", "paths, raw/", "none", "raw/pii-scan/"),
     ("accounts", "1.0.0", C("components/accounts/accounts.py", 63, 63, "1.0.0"), "all", "paths, repo roots", "none", "—"),
     ("cloud-agents", "1.0.0", C("components/cloud-agents/cloud-agents.py", 46, 46, "1.0.0"), "optin", "none", "GET api.cursor.com", "—"),
@@ -928,7 +969,7 @@ PIPELINE = [
         "id": "launch",
         "label": "Launch",
         "short": "aiscan.ps1",
-        "what": "One PowerShell entry point. `all` (the default) runs twelve offline collectors in a fixed order. "
+        "what": "One PowerShell entry point. `all` (the default) runs thirteen offline collectors in a fixed order. "
                 "`cloud-agents` and `telemetry` are separate commands; `discover` and `summary` are modes.",
         "inputs": "Command name and flags: -OutDir / -Here, -Briefing, -Redact, -RepoRoots, -AgentMode, -LaunchedBy, -Reason.",
         "outputs": "A scan root with `evidence\\` and `raw\\`, plus `run-origin.txt`. Without -OutDir or -Here the root is "

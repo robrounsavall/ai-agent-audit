@@ -370,6 +370,8 @@ def _multiset_diff(
 def _server_from_rule(rule: dict[str, Any]) -> str:
     text = str(rule.get("rule") or "")
     if text.lower().startswith("mcp__"):
+        if rule.get("platform") == "antigravity":
+            return text[5:]
         parts = text.split("__")
         if len(parts) >= 2 and parts[1].strip():
             return parts[1].strip()
@@ -596,6 +598,15 @@ def _diff_collector(
         sanitize_text(prev_mcp[key]) for key in sorted(prev_mcp) if key not in curr_mcp
     ]
 
+    posture = []
+    if name == "antigravity" and previous and current:
+        old = previous.get("summary") or {}
+        new = current.get("summary") or {}
+        for key in ("tool_permission", "agent_mode", "artifact_review_policy",
+                    "allow_non_workspace_access", "terminal_sandbox_enabled"):
+            if key in old and key in new and old[key] != new[key]:
+                posture.append({"key": key, "before": old[key], "after": new[key]})
+
     prev_numbers = numeric_counters(previous.get("summary")) if previous else {}
     curr_numbers = numeric_counters(current.get("summary")) if current else {}
     counters: list[dict[str, Any]] = []
@@ -669,7 +680,10 @@ def _diff_collector(
         "counters": counters,
         "drift": drift,
     }
+    if posture:
+        entry["posture"] = posture
     changed = any((
+        posture,
         platform_change != "unchanged",
         version_changed,
         added_findings,

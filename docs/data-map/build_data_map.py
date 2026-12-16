@@ -33,7 +33,7 @@ import data_map_content as A  # noqa: E402
 # Citations
 # --------------------------------------------------------------------------- #
 def iter_cites(obj):
-    if isinstance(obj, tuple) and obj and obj[0] in ("src", "doc"):
+    if isinstance(obj, tuple) and obj and obj[0] in ("src", "doc", "local"):
         yield obj
         return
     if isinstance(obj, dict):
@@ -73,6 +73,10 @@ def verify() -> list[str]:
         if cite in seen:
             continue
         seen.add(cite)
+        if cite[0] == "local":
+            if cite[2] not in (ROOT / cite[1]).read_text(encoding="utf-8"):
+                problems.append(f"{cite[1]} missing {cite[2]}")
+            continue
         if cite[0] == "doc":
             if cite[1] not in A.DOCS:
                 problems.append(f"unknown doc key {cite[1]}")
@@ -117,6 +121,8 @@ def md(text: str) -> str:
 
 def cite_html(cite) -> str:
     RENDERED.append(cite)
+    if cite[0] == "local":
+        return f'<code class="cite" title="Working tree">{esc(cite[1])}</code>'
     if cite[0] == "doc":
         doc = A.DOCS[cite[1]]
         return (f'<a class="cite cite-doc" href="{esc(doc["url"])}" target="_blank" rel="noopener noreferrer" '
@@ -150,6 +156,7 @@ CLOUDS = [
     ("Cursor backend", "IDE, Cloud Agents, Grok Bot"),
     ("GitHub", "Copilot, session sync, repos"),
     ("xAI", "Grok Build · not verified"),
+    ("Google", "Antigravity CLI"),
 ]
 STORES = [
     ("claude-code", "Claude Code", r"%USERPROFILE%\.claude"),
@@ -159,6 +166,7 @@ STORES = [
     ("vscode", "VS Code + Copilot", r"%APPDATA%\Code"),
     ("grok-build", "Grok Build", r"%USERPROFILE%\.grok"),
     ("grok-bot", "Grok Bot", r"%APPDATA%\Grok Bot"),
+    ("antigravity", "Antigravity CLI", r"~\.gemini\antigravity-cli"),
     (None, "Repositories", r"<repo> under the profile"),
 ]
 
@@ -243,10 +251,10 @@ def boundary_svg(narrow: bool) -> str:
     out.append(f'<line x1="{W / 2}" y1="{y - 30}" x2="{W / 2}" y2="{y - 2}" class="flow-read" marker-end="url(#arrow-read-{n})"/>')
     out.append(f'<rect x="{ax}" y="{y}" width="{aw}" height="{aiscan_h}" rx="12" class="node-aiscan"/>')
     if narrow:
-        lines = [("aiscan all", "node-title node-title-lg"), ("12 read-only collectors · offline", "node-sub"),
+        lines = [("aiscan all", "node-title node-title-lg"), ("13 read-only collectors · offline", "node-sub"),
                  ("never vendor histories", "node-sub node-sub-strong")]
     else:
-        lines = [("aiscan all  ·  12 read-only collectors", "node-title node-title-lg"),
+        lines = [("aiscan all  ·  13 read-only collectors", "node-title node-title-lg"),
                  ("no network calls · SQLite opened read-only · secret validation off", "node-sub"),
                  ("reads local files only — never vendor histories", "node-sub node-sub-strong")]
     for j, (t, cls) in enumerate(lines):
@@ -308,7 +316,7 @@ def boundary_svg(narrow: bool) -> str:
     )
     title = "Local and remote boundary"
     desc = ("Vendor clouds sit above the machine boundary. Harness data stores on this machine are read by aiscan's "
-            "twelve offline collectors, which write evidence, raw and briefing folders locally. The only network path "
+            "thirteen offline collectors, which write evidence, raw and briefing folders locally. The only network path "
             "is the opt-in cloud-agents command, which sends GET requests to api.cursor.com.")
     variant = "narrow" if narrow else "wide"
     return (f'<svg class="diagram diagram-{variant}" viewBox="0 0 {W} {y:.0f}" role="img" '
@@ -476,7 +484,7 @@ def harness_section() -> str:
 <section id="harnesses" class="section" aria-labelledby="harnesses-title">
   <p class="kicker">03 · Harnesses</p>
   <h2 id="harnesses-title">Every supported harness: what it keeps, what aiscan does with it, and what aiscan cannot see</h2>
-  <p class="lede">Rows come from collector source at the pinned commit. "What the harness keeps" is general storage; the
+  <p class="lede">Antigravity coverage reflects the working tree. Other rows use the pinned commit. "What the harness keeps" is general storage; the
   right-hand column is what aiscan does with it. Remote rows describe vendor storage only where public docs confirm it.</p>
   <div class="controls needs-js" role="region" aria-label="Harness filters" id="harness-controls">
     <div class="control-block">
@@ -593,8 +601,8 @@ def cross_section() -> str:
 <section id="collectors" class="section" aria-labelledby="coll-title">
   <p class="kicker">04 · Collectors</p>
   <h2 id="coll-title">Inventory: what runs, what is opt-in, what stands outside the pipeline</h2>
-  <p class="lede">Twelve collectors run in <code>aiscan all</code>, in this order: claude, cowork, cursor, codex, vscode,
-  chat-history, git-posture, secrets-scan, grok, grok-bot, pii-scan, accounts. {cites_html([C_('aiscan.ps1', 332, 335, '$StdlibOrder')])}
+  <p class="lede">Thirteen collectors run in <code>aiscan all</code>, in this order: claude, cowork, cursor, codex, vscode,
+  chat-history, git-posture, secrets-scan, grok, grok-bot, antigravity, pii-scan, accounts. {cites_html([('local', 'aiscan.ps1', '$StdlibOrder')])}
   The source has no "experimental" label; the groups below are the ones the code itself uses.</p>
   <div class="table-wrap">
   <table class="inv-table">
@@ -779,7 +787,7 @@ def manifest_section() -> str:
 <section id="sources" class="section" aria-labelledby="src-title">
   <p class="kicker">08 · Source manifest</p>
   <h2 id="src-title">Sources</h2>
-  <p class="lede">Repository facts are pinned to commit <code class="sha">{A.BASE_SHA}</code> of
+  <p class="lede">Working tree references cover Antigravity CLI. Other references are pinned to commit <code class="sha">{A.BASE_SHA}</code> of
   <a href="{esc(A.REPO_URL)}" target="_blank" rel="noopener noreferrer">robrounsavall/ai-agent-audit</a> (aiscan {A.AISCAN_VERSION}).
   {n_ranges} line ranges across {len(by_file)} files; each range carries an anchor string that
   the build script&#x27;s <code>--verify</code> mode checks against the code.</p>
@@ -808,7 +816,7 @@ def manifest_section() -> str:
 
 def hero() -> str:
     facts = [
-        ("Offline by default", "<code>aiscan all</code> runs twelve read-only collectors and makes no network calls.",
+        ("Offline by default", "<code>aiscan all</code> runs thirteen read-only collectors and makes no network calls.",
          [C_("aiscan.ps1", 8, 10, "network")]),
         ("Local scans cannot see remote histories",
          "Vendor-side transcripts, cloud sessions and synced history sit outside the machine. Inside aiscan.ps1, only the opt-in cloud-agents command calls a vendor API.",
