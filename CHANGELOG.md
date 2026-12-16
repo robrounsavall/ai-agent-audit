@@ -81,6 +81,10 @@ each collector's `__version__` and appear in the evidence envelopes.
   or with telemetry off.
 - Grok Bot presence check knows the newer top-level file and folder
   names. Names are still stat-only.
+- macOS and Linux support for local scans, with a Bash launcher, optional
+  HTML briefing and dated output under `~/aiscan/scans`.
+- Claude managed policy discovery, macOS Application Support paths and
+  Linux XDG defaults. Added Bash test runs on macOS and Ubuntu.
 
 ## [0.3.1] - 2026-11-12
 

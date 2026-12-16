@@ -1,6 +1,6 @@
 # ai-agent-audit (aiscan)
 
-aiscan is an offline Windows scanner that shows what AI coding agents can
+aiscan is an offline scanner that shows what AI coding agents can
 reach and do on a machine. One command inventories what Claude Code, Claude
 Cowork, Cursor, Codex, GitHub Copilot, Grok Build, Grok Bot and Antigravity CLI
 (`agy`) are allowed to do, what chat history they keep locally, and where
@@ -24,6 +24,46 @@ scan, agent and collector detail, telemetry approvals, usage, and coverage
 gaps. See [docs/report-v2.md](docs/report-v2.md).
 
 ## Quick start
+
+### macOS and Linux
+
+From a checkout of the v0.4 branch, use Bash and Python 3.11 or newer.
+No pip install is needed.
+
+```bash
+./aiscan.sh all --briefing
+./aiscan.sh cursor --out-dir "$HOME/audit runs"
+bash scripts/test-component.sh core
+```
+
+The script runs the 12 local collectors or one named collector. Use
+`./aiscan.sh --help` for names. Only an explicit
+`cloud-agents` command queries the network. To import a local export, use
+`./aiscan.sh telemetry --otel-file FILE` or `--splunk-export FILE`.
+Hub commands remain separate. Each run creates a
+dated folder under `~/aiscan/scans`. Set `AISCAN_SCANS_ROOT` to change
+that parent or use `--out-dir` for one run. Open `briefing.html` there
+if requested. Keep the whole folder private. It can contain credentials
+and raw conversations.
+
+On macOS, Claude Desktop and Cowork use `~/Library/Application Support/Claude`.
+Under the same Application Support folder, aiscan checks
+`Cursor/User/globalStorage`, `Code/User` for VS Code and Copilot,
+`JetBrains` and `Grok Bot`. On Linux these apps use `$XDG_CONFIG_HOME`
+or `~/.config`. Claude Code, Cursor, Codex and Grok also use `~/.claude`,
+`~/.cursor`, `~/.codex` and `~/.grok`. The full Claude scan checks
+`/Library/Application Support/ClaudeCode/managed-settings.json` on macOS
+and `/etc/claude-code/managed-settings.json` on Linux. Repository checks
+include existing folders such as `~/repos` and `~/Documents/GitHub`.
+
+To run a collector directly, choose a fresh evidence folder.
+
+```bash
+out=$(python3 core/scan_paths.py --alloc)
+PYTHONPATH=core python3 components/claude/claude.py --evidence-root "$out" --raw-root "$out/raw"
+```
+
+### Windows
 
 You need Windows 10/11, PowerShell 5.1+ and Python 3.11+ on PATH. See
 [Prerequisites](#prerequisites).
@@ -158,7 +198,7 @@ teams have no inventory of any of it. aiscan answers the first question:
 
 Required:
 
-- Windows 10/11, PowerShell 5.1+
+- macOS or Linux with Bash, or Windows 10/11 with PowerShell 5.1+
 - Python 3.11+ on PATH (collectors import `tomllib`, which is not in 3.10)
 
 `aiscan.ps1` checks `python` before it scans and stops if that Python is
@@ -190,8 +230,7 @@ winget install Gitleaks.Gitleaks
 
 Open a new PowerShell window after installing so PATH is refreshed.
 
-macOS/Linux are not supported yet. The evidence schema and collector logic are
-portable; path resolution is Windows-first. Contributions welcome.
+On macOS or Linux, put an optional scanner on PATH as `betterleaks`, `gitleaks` or `trufflehog`.
 
 ## Run without cloning
 
