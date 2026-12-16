@@ -54,9 +54,6 @@ UNCAPTURED: dict[tuple[str, str], str] = {
     ("cowork", "git"): (
         "Cowork evidence does not record git or GitHub pushes."
     ),
-    ("cowork", "approval"): (
-        "Cowork evidence does not record an approval mode."
-    ),
     ("cursor", "remote"): (
         "Cursor IDE evidence is local; remote agents are a separate inventory."
     ),
@@ -856,21 +853,26 @@ def _sentence(bits: list[str], prefix: str | None) -> str:
     return text[0].upper() + text[1:]
 
 
+_VSCODE_MCP_KEYS = ("workspace_mcp_servers", "user_mcp_servers", "copilot_cli_mcp_servers")
+
+
 def _vscode_mcp_count(view: _View) -> int | None:
-    """Workspace .vscode/mcp.json servers; None when the evidence predates 1.1.0."""
-    if "workspace_mcp_servers" not in view.summary:
-        return None
-    return _as_int(view.summary.get("workspace_mcp_servers"))
+    counts = [_as_int(view.summary.get(key)) for key in _VSCODE_MCP_KEYS]
+    known = [count for count in counts if count is not None]
+    return sum(known) if known else None
 
 
 def _vscode_network(view: _View) -> Cell:
     public = view.summary.get("public_code_suggestions")
     telemetry = view.summary.get("telemetry") if "telemetry" in view.summary else None
     mcp_count = _vscode_mcp_count(view)
-    non_local = view.has_id("vscode.mcp.non_local_server")
+    non_local = view.has_id(
+        "vscode.mcp.non_local_server", "vscode.user_mcp.non_local_server",
+        "vscode.copilot_cli.mcp.non_local_server",
+    )
     if mcp_count and mcp_count > 0:
         noun = "server" if mcp_count == 1 else "servers"
-        reason = f"{mcp_count} MCP {noun} configured in workspace .vscode/mcp.json"
+        reason = f"{mcp_count} MCP {noun} configured"
         if non_local:
             reason += ", including a non-local server"
         return _cell(
@@ -879,7 +881,7 @@ def _vscode_network(view: _View) -> Cell:
             "yes",
             reason + ".",
             "high" if non_local else "moderate",
-            ["summary.workspace_mcp_servers"],
+            [f"summary.{key}" for key in _VSCODE_MCP_KEYS if key in view.summary],
             mcp_count=mcp_count,
         )
     grants = _vscode_host_network_grants(view)
@@ -908,7 +910,7 @@ def _vscode_network(view: _View) -> Cell:
     mcp_tail = (
         " MCP servers are not in this evidence."
         if mcp_count is None
-        else " No workspace MCP servers were recorded."
+        else " No MCP servers were recorded."
     )
     if not bits:
         return _cell(
@@ -1091,6 +1093,9 @@ def _vscode_approval(view: _View) -> Cell:
     allows = _as_int(s.get("agent_host_allow_rules")) or 0
     if allows:
         skipped.append(f"{allows} standing allow rule{'s' if allows != 1 else ''}")
+    cli_allows = _as_int(s.get("copilot_cli_allow_rules")) or 0
+    if cli_allows:
+        skipped.append(f"{cli_allows} Copilot CLI allow rule{'s' if cli_allows != 1 else ''}")
     if skipped:
         return _cell(
             view,
@@ -1430,11 +1435,39 @@ def _approval(view: _View) -> Cell:
         return _cursor_approval(view)
     if view.agent_id == "vscode":
         return _vscode_approval(view)
+    if view.agent_id == "cowork":
+        return _cowork_approval(view)
     return _cell(
         view,
         "approval",
         "unknown",
         "Approval mode is not recorded for this agent.",
+        "none",
+    )
+
+
+def _cowork_approval(view: _View) -> Cell:
+    """Cowork records opt-in settings, not the mode each session used."""
+    s = view.summary
+    bits: list[str] = []
+    if (_as_int(s.get("bypass_permissions_accounts")) or 0) > 0 or view.has_id("cowork.permissions.bypass_opted_in"):
+        bits.append("bypass permissions is opted in")
+    if s.get("allow_all_browser_actions") is True or view.has_id("cowork.browser.allow_all_actions"):
+        bits.append("browser actions run without asking")
+    if bits:
+        return _cell(
+            view,
+            "approval",
+            "partial",
+            "Cowork settings: " + " and ".join(bits) + "; the mode each session used is not recorded.",
+            "moderate",
+            ["claude_desktop_config.json preferences"],
+        )
+    return _cell(
+        view,
+        "approval",
+        "unknown",
+        "Cowork evidence does not record an approval mode.",
         "none",
     )
 
