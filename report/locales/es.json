@@ -738,7 +738,7 @@
   "msg.vs_code_evidence_does_not_record_secret_stores_or_env_gr": "La evidencia de VS Code no registra almacenes de secretos ni permisos de variables de entorno.",
   "msg.vs_code_workspace_trust_is_off_so_any_folder_you_open_ca": "La confianza en el espacio de trabajo (Workspace Trust) de VS Code está desactivada, por lo que cualquier carpeta que abra puede ejecutar tareas y extensiones como usted.",
   "msg.what_changed_since_last_scan": "Qué cambió desde el último análisis",
-  "msg.what_each_agent_on_this_machine_or_account_can_really_do": "Capacidades de cada agente del equipo o de la cuenta, según la evidencia recopilada.",
+  "msg.what_each_agent_on_this_machine_or_account_can_do": "Capacidades de cada agente del equipo o de la cuenta, según la evidencia recopilada.",
   "msg.what_each_collector_recorded": "Qué registró cada recopilador.",
   "msg.what_this_evidence_cannot_tell_you": "Lo que esta evidencia no puede indicarle.",
   "msg.whether_grok_bot_work_runs_on_a_hosted_computer_is_not_i": "Esta evidencia no indica si el trabajo de Grok Bot se ejecuta en un equipo alojado.",
