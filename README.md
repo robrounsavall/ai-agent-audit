@@ -270,6 +270,9 @@ hash in `aiscan-<version>.zip.sha256` from the same release.
 # Write output to the current folder, with names on the briefing
 .\aiscan.ps1 all -Here -Briefing -Customer "Acme Corp" -Operator "Jane Doe"
 
+# Spanish briefing (see "Spanish reports" below)
+.\aiscan.ps1 all -Here -Briefing -Lang es
+
 # Only scan these repo roots (git-posture, secrets-scan, project MCP configs)
 .\aiscan.ps1 git-posture -RepoRoots C:\Users\me\source -Keep
 
@@ -317,8 +320,8 @@ the offline collectors. From the repo root in Windows PowerShell 5.1:
 That writes `C:\scans\2026-10-07\briefing\report-v2.html`. The scan folder
 must contain `evidence\` with the collector JSON files (`version` major 1).
 `changes.json`, `raw\`, `manifest.json`, and `run-origin.txt` are optional.
-`-Previous`, `-Out`, `-Customer`, `-Operator`, `-OtelFile`, and
-`-SplunkExport` are optional. A missing folder prints
+`-Previous`, `-Out`, `-Customer`, `-Operator`, `-OtelFile`,
+`-SplunkExport`, and `-Lang` are optional. A missing folder prints
 `Scan folder not found: C:\scans\2026-10-07` and exits 1. A path that exists
 but is not a scan folder prints
 `Not a scan folder: C:\scans\2026-10-07 (expected an evidence directory)`
@@ -327,6 +330,25 @@ and exits 1.
 ```powershell
 .\scripts\build-draft-report.ps1 -EvidenceRoot C:\scans\2026-10-07 -Previous C:\scans\2026-10-01 -Out C:\scans\2026-10-07\briefing\report-v2.html -OtelFile C:\exports\otel.json -SplunkExport C:\exports\cursor-usage.csv
 ```
+
+### Spanish reports (`--lang es`)
+
+The HTML briefing can be written in Spanish. Pass `-Lang es` to `aiscan.ps1`
+or `scripts\build-draft-report.ps1`, or `--lang es` to
+`report\build-briefing.py`. The default is `en`, and English output does not
+change. Any other value is rejected.
+
+```powershell
+.\aiscan.ps1 all -Here -Briefing -Lang es
+python report\build-briefing.py --evidence-root C:\scans\today --out briefing-es.html --lang es
+```
+
+Headings, labels, severity names, summaries, finding text, fix steps, and the
+buttons on the page are translated, and the page is marked `lang="es"`. File
+paths, commands, config keys, tool names, and evidence values are left as
+recorded. Text without a Spanish entry stays in English. The text lives in
+`report\locales\en.json` and `report\locales\es.json`. Evidence files and
+the scan itself are not affected.
 
 If a tool keeps its data somewhere non-standard, copy
 [paths.example.json](paths.example.json) to `paths.json` (gitignored) and edit
