@@ -12,6 +12,7 @@ Audits the VS Code surface as a host for AI harnesses:
   - Installed AI extensions (Copilot, Claude Code, Cline, Continue, ...)
   - Copilot chat-session inventory (metadata only: counts, modes, models,
     permission levels; never prompt text or account identity)
+  - User MCP servers and GitHub Copilot CLI settings and activity
   - Workspace-scoped .vscode/settings.json and .vscode/mcp.json (hashed repo identity)
   - JetBrains Copilot config (minor unit, v1 lineage)
 
@@ -22,12 +23,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
+import stat
 import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from common import (
     APPDATA,
@@ -40,6 +44,7 @@ from common import (
     make_finding,
     make_rule,
     read_json_object,
+    rule_risk,
     sha256_short,
     validate_evidence_root,
 )
@@ -47,7 +52,7 @@ import paths as toolpaths
 
 # Envelope schema major stays 1 (briefing validates major == 1); this collector
 # supersedes copilot.py 1.0.0.
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 COLLECTOR = "vscode"
 JETBRAINS_ROOT = APPDATA / "JetBrains"
@@ -859,27 +864,35 @@ def inventory_chat_sessions(
 # --------------------------------------------------------------------------- #
 # Workspace-scoped .vscode/ scan
 # --------------------------------------------------------------------------- #
-def parse_workspace_mcp(data: dict, repo_hash: str) -> tuple[list[dict], list[dict], int]:
-    """Parse a .vscode/mcp.json server inventory. Returns (rules, findings, count)."""
+def parse_workspace_mcp(
+    data: dict, repo_hash: str | None = None, *, label: str = "vscode"
+) -> tuple[list[dict], list[dict], int]:
+    """Parse a user or workspace MCP inventory. Returns (rules, findings, count)."""
     rules: list[dict] = []
     findings: list[dict] = []
-    servers = data.get("servers") or data.get("mcpServers") or {}
+    workspace = repo_hash is not None
+    cli = label == "copilot-cli"
+    servers = data.get("mcpServers", {})
+    if not cli:
+        servers = data.get("servers") or servers
     non_local = 0
     for name, cfg in servers.items() if isinstance(servers, dict) else []:
         if not isinstance(cfg, dict):
             continue
         url = str(cfg.get("url", ""))
         transport = "http" if url else ("stdio" if cfg.get("command") else "unknown")
-        remote = bool(url) and not any(
-            h in url for h in ("localhost", "127.0.0.1", "[::1]")
-        )
+        try:
+            host = urlparse(url if "://" in url or url.startswith("//") else "//" + url).hostname
+            remote = bool(url) and host not in {"localhost", "127.0.0.1", "::1"}
+        except ValueError:
+            remote = True
         if remote:
             non_local += 1
         rules.append(
             make_rule(
                 "vscode",
-                "workspace",
-                f"workspace#{repo_hash}",
+                "workspace" if workspace else "user",
+                f"workspace#{repo_hash}" if workspace else label,
                 "mcp_tool",
                 f"mcp:{transport}",
                 "allow",
@@ -889,12 +902,18 @@ def parse_workspace_mcp(data: dict, repo_hash: str) -> tuple[list[dict], list[di
             )
         )
     if non_local:
+        if cli:
+            source, prefix = "Copilot CLI", "vscode.copilot_cli.mcp"
+        elif workspace:
+            source, prefix = "Workspace", "vscode.mcp"
+        else:
+            source, prefix = "User", "vscode.user_mcp"
         findings.append(
             make_finding(
-                "vscode.mcp.non_local_server",
+                f"{prefix}.non_local_server",
                 "medium",
                 "MCP Tooling",
-                "Workspace MCP config points at non-localhost servers",
+                f"{source} MCP config points at non-localhost servers",
                 evidence_count=non_local,
                 tags=["mcp_external"],
             )
@@ -903,7 +922,24 @@ def parse_workspace_mcp(data: dict, repo_hash: str) -> tuple[list[dict], list[di
     return rules, findings, count
 
 
-def scan_workspace_repos(repo_roots: list[Path]) -> tuple[list[dict], list[dict], dict, list[str]]:
+def _repo_candidates(roots: list[Path]):
+    for root in roots:
+        if not root.is_dir():
+            continue
+        yield root
+        try:
+            for child in root.iterdir():
+                if child.is_dir():
+                    yield child
+        except OSError:
+            continue
+
+
+def _repo_hash(repo: Path) -> str:
+    return sha256_short(str(repo.resolve()).replace("\\", "/").lower())
+
+
+def scan_workspace_repos(repos: list[Path]) -> tuple[list[dict], list[dict], dict, list[str]]:
     rules: list[dict] = []
     findings: list[dict] = []
     scanned: list[str] = []
@@ -911,22 +947,11 @@ def scan_workspace_repos(repo_roots: list[Path]) -> tuple[list[dict], list[dict]
     ws_with_mcp = 0
     mcp_servers_total = 0
 
-    vscode_dirs: list[Path] = []
-    for root in repo_roots:
-        if not root.exists():
+    for repo in repos:
+        vs_dir = repo / ".vscode"
+        if not vs_dir.is_dir():
             continue
-        if (root / ".vscode").is_dir():
-            vscode_dirs.append(root / ".vscode")
-        try:
-            children = list(root.iterdir())
-        except OSError:
-            children = []
-        for child in children:
-            if child.is_dir() and (child / ".vscode").is_dir():
-                vscode_dirs.append(child / ".vscode")
-
-    for vs_dir in vscode_dirs:
-        repo_hash = sha256_short(str(vs_dir.parent.resolve()).replace("\\", "/").lower())
+        repo_hash = _repo_hash(repo)
         settings_path = vs_dir / "settings.json"
         if settings_path.exists():
             scanned.append(str(settings_path))
@@ -1024,6 +1049,156 @@ def parse_jetbrains_xml(path: Path) -> tuple[list[dict], dict]:
 # --------------------------------------------------------------------------- #
 # Collect
 # --------------------------------------------------------------------------- #
+def _cli_entries(data: dict, key: str) -> list[str]:
+    values = data.get(key)
+    if not isinstance(values, list):
+        return []
+    return [v for v in values if isinstance(v, str) and v.strip()]
+
+
+def _cli_section(data: dict, key: str) -> dict:
+    section = data.get(key)
+    if not isinstance(section, dict):
+        return {}
+    result = section.copy()
+    if key == "permissions" and "disable_bypass_permissions_mode" in result:
+        result.setdefault("disableBypassPermissionsMode", result.pop("disable_bypass_permissions_mode"))
+    return result
+
+
+def _cli_activity(home: Path) -> dict:
+    sessions = logs = 0
+    newest = 0.0
+    try:
+        for folder in (home / "session-state").iterdir():
+            if folder.is_dir():
+                sessions += 1
+                try:
+                    newest = max(newest, folder.stat().st_mtime)
+                    for child in folder.iterdir():
+                        try:
+                            info = child.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if stat.S_ISREG(info.st_mode):
+                            newest = max(newest, info.st_mtime)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    try:
+        logs = sum(path.is_file() for path in (home / "logs").glob("*.log"))
+    except OSError:
+        pass
+    result = {"copilot_cli_sessions": sessions, "copilot_cli_logs": logs}
+    date = _epoch_ms_to_date(newest * 1000)
+    if date:
+        result["copilot_cli_last_activity"] = date
+    return result
+
+
+def scan_copilot_cli(home: Path, repos: list[Path], activity: dict | None = None) -> tuple[list, list, dict, list]:
+    rules = []
+    findings = []
+    scanned = [str(home)]
+    summary = activity.copy() if activity is not None else _cli_activity(home)
+    unreadable = 0
+
+    def read_config(path: Path) -> dict:
+        nonlocal unreadable
+        if not path.is_file():
+            return {}
+        scanned.append(str(path))
+        data, err = read_json_object(path)
+        if err:
+            unreadable += 1
+        return data or {}
+
+    # New settings override legacy values per key.
+    counts = {}
+    permissions = {}
+    permission_sources = {}
+    sandbox = {}
+    for filename in ("config.json", "settings.json"):
+        data = read_config(home / filename)
+        for key, camel in (("trusted_folders", "trustedFolders"),
+                           ("allowed_urls", "allowedUrls"), ("denied_urls", "deniedUrls")):
+            if camel in data or key in data:
+                counts[key] = _cli_entries(data, camel if camel in data else key)
+        section = _cli_section(data, "permissions")
+        permissions.update(section)
+        permission_sources.update(dict.fromkeys(section, filename))
+        sandbox.update(_cli_section(data, "sandbox"))
+
+    for key in ("trusted_folders", "allowed_urls", "denied_urls"):
+        summary["copilot_cli_" + key] = len(counts.get(key, []))
+    wildcards = sum(
+        bool(re.fullmatch(r"(?:(?:https?|\*)://)?\*(?:\.\*)?(?:/\*?)?", value.strip().lower()))
+        for value in counts.get("allowed_urls", [])
+    )
+    if wildcards:
+        findings.append(make_finding(
+            "vscode.copilot_cli.allowed_urls_wildcard", "medium", "General Tooling",
+            "Copilot CLI allows wildcard URL access", evidence_count=wildcards,
+        ))
+    summary["copilot_cli_disable_bypass_permissions_mode"] = (
+        permissions.get("disableBypassPermissionsMode") is True
+    )
+    summary["copilot_cli_sandbox_disabled"] = sandbox.get("enabled") is False
+
+    if summary["copilot_cli_sandbox_disabled"]:
+        findings.append(make_finding(
+            "vscode.copilot_cli.sandbox_disabled", "low", "Shell Execution",
+            "Copilot CLI sandbox is disabled",
+        ))
+
+    decisions = ("allow", "ask", "deny")
+    for decision in decisions:
+        entries = _cli_entries(permissions, decision)
+        summary[f"copilot_cli_{decision}_rules"] = len(entries)
+        for entry in entries:
+            kind, _, _ = classify_rule(entry)
+            rules.append(make_rule(
+                "vscode", "user", "copilot-cli", kind, kind, decision,
+                command_or_tool=kind, risk=rule_risk(entry), source_kind="user_config",
+                settings_source=permission_sources[decision], confidence="high",
+            ))
+    allows = summary["copilot_cli_allow_rules"]
+    if allows:
+        findings.append(make_finding(
+            "vscode.copilot_cli.allow_rules", "low", "General Tooling",
+            "Copilot CLI has standing allow rules", evidence_count=allows,
+            tags=["agent_autonomy"],
+        ))
+
+    mcp = read_config(home / "mcp-config.json")
+    servers, alerts, count = parse_workspace_mcp(mcp, label="copilot-cli")
+    rules.extend(servers)
+    findings.extend(alerts)
+    summary["copilot_cli_mcp_servers"] = count
+
+    repo_files = repo_rules = 0
+    for repo in repos:
+        folder = repo / ".github" / "copilot"
+        if not folder.is_dir():
+            continue
+        for filename in ("settings.json", "settings.local.json"):
+            path = folder / filename
+            if path.is_file():
+                repo_files += 1
+                perms = _cli_section(read_config(path), "permissions")
+                repo_rules += sum(len(_cli_entries(perms, key)) for key in decisions)
+    summary["copilot_cli_repo_settings_files"] = repo_files
+    summary["copilot_cli_repo_rules"] = repo_rules
+    if unreadable:
+        findings.append(make_finding(
+            "vscode.copilot_cli.parse_error", "low", "General Tooling",
+            "Copilot CLI configuration files could not be read or parsed",
+            evidence_count=unreadable, tags=["config_parse_error"],
+        ))
+    return rules, findings, summary, scanned
+
+
 def collect(p: toolpaths.ToolPaths, repo_roots: list[Path]) -> dict:
     scanned: list[str] = []
     if p.vscode_settings.exists():
@@ -1040,12 +1215,28 @@ def collect(p: toolpaths.ToolPaths, repo_roots: list[Path]) -> dict:
         jetbrains_configs = []
     scanned.extend(str(c) for c in jetbrains_configs)
 
+    cli_home = Path(os.environ.get("COPILOT_HOME") or USERPROFILE / ".copilot")
+    activity = _cli_activity(cli_home)
+    cli_exists = bool(
+        activity["copilot_cli_sessions"] or activity["copilot_cli_logs"]
+        or any((cli_home / name).is_file() for name in ("settings.json", "config.json", "mcp-config.json"))
+    )
     vscode_exists = p.vscode_root.exists()
-    platform_detected = vscode_exists or bool(jetbrains_configs)
+    repos = list(_repo_candidates(repo_roots)) if vscode_exists or cli_exists else []
+    platform_detected = vscode_exists or cli_exists or bool(jetbrains_configs)
 
     all_rules: list[dict] = []
     all_findings: list[dict] = []
     summary: dict = {"platforms_found": 0}
+
+    summary["copilot_cli_present"] = cli_exists
+    if cli_exists:
+        summary["platforms_found"] += 1
+        rules, findings, cli_summary, paths = scan_copilot_cli(cli_home, repos, activity)
+        all_rules.extend(rules)
+        all_findings.extend(findings)
+        summary.update(cli_summary)
+        scanned.extend(paths)
 
     if vscode_exists:
         summary["platforms_found"] += 1
@@ -1078,6 +1269,21 @@ def collect(p: toolpaths.ToolPaths, repo_roots: list[Path]) -> dict:
             all_rules.extend(rules)
             all_findings.extend(findings)
             summary.update(vs_summary)
+
+        user_mcp = p.vscode_root / "User" / "mcp.json"
+        if user_mcp.is_file():
+            scanned.append(str(user_mcp))
+            data, err = read_json_object(user_mcp)
+            if data is None:
+                all_findings.append(make_finding(
+                    "vscode.user_mcp.parse_error", "low", "General Tooling",
+                    "VS Code user mcp.json could not be parsed", tags=["config_parse_error"],
+                ))
+            else:
+                rules, findings, count = parse_workspace_mcp(data)
+                all_rules.extend(rules)
+                all_findings.extend(findings)
+                summary["user_mcp_servers"] = count
 
         ext_findings, ext_summary = inventory_extensions(
             EXTENSIONS_DIR, p.vscode_global_storage
@@ -1125,20 +1331,21 @@ def collect(p: toolpaths.ToolPaths, repo_roots: list[Path]) -> dict:
             scanned.append(str(host_db))
             summary.update(inventory_agent_host_sessions(host_db))
 
-        last = max(
-            str(summary.get("chat_last_activity") or ""),
-            str(summary.get("agent_host_last_activity") or ""),
-        )
-        if last:
-            summary["last_activity"] = last
-
-        ws_rules, ws_findings, ws_summary, ws_scanned = scan_workspace_repos(repo_roots)
+        ws_rules, ws_findings, ws_summary, ws_scanned = scan_workspace_repos(repos)
         all_rules.extend(ws_rules)
         all_findings.extend(ws_findings)
         summary.update(ws_summary)
         scanned.extend(ws_scanned)
     else:
         summary["sku"] = "unknown"
+
+    last = max(
+        str(summary.get("chat_last_activity") or ""),
+        str(summary.get("agent_host_last_activity") or ""),
+        str(summary.get("copilot_cli_last_activity") or ""),
+    )
+    if last:
+        summary["last_activity"] = last
 
     for jb_path in jetbrains_configs:
         summary["platforms_found"] += 1
@@ -1154,7 +1361,7 @@ def collect(p: toolpaths.ToolPaths, repo_roots: list[Path]) -> dict:
         platform_detected=platform_detected,
     )
     if not platform_detected:
-        envelope["summary"] = {"platforms_found": 0}
+        envelope["summary"] = {"platforms_found": 0, "copilot_cli_present": False}
         return envelope
 
     envelope["rules"] = all_rules

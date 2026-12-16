@@ -13,6 +13,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ["USERPROFILE"] = r"C:\Users\Test User"
@@ -162,7 +163,8 @@ class TestCollectWithAgentHost(unittest.TestCase):
                 encoding="utf-8",
             )
             p = toolpaths.resolve_tool_paths(cli_overrides={"vscode_root": str(root)})
-            env = vscode.collect(p, [])
+            with mock.patch.dict(os.environ, COPILOT_HOME=str(root / "missing-cli")):
+                env = vscode.collect(p, [])
         s = env["summary"]
         self.assertEqual(s["chat_sessions"], 1)
         self.assertEqual(s["chat_empty_window_sessions"], 1)

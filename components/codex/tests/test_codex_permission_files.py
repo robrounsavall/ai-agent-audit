@@ -213,6 +213,221 @@ default_permissions=":workspace"
         self.assertEqual([f for f in env["findings"] if f["id"].startswith("codex.desktop.")], [])
         self.assertNotEqual(env["summary"]["effective_permissions"], "full-access (desktop app)")
 
+    def write_sqlite(self, rows, corrupt=False):
+        import sqlite3
+
+        path = self.home / ".codex-global-state.sqlite"
+        if corrupt:
+            path.write_bytes(b"not a database" * 20)
+            return path
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE settings (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key)) WITHOUT ROWID")
+        con.executemany("INSERT INTO settings VALUES (?, ?, ?)", [(a, b, json.dumps(c)) for a, b, c in rows])
+        con.commit()
+        con.close()
+        return path
+
+    def test_desktop_sqlite_only(self):
+        scope = "electron-owner-atoms:" + "a" * 64
+        self.write_sqlite([
+            (scope, "agent-mode-by-host-id", {"local": "full-access"}),
+            (scope, "skip-full-access-confirm", True),
+            (scope, "prompt-draft", "private draft text"),
+            ("atom", "account", "someone@example.com"),
+        ])
+        env = self.collect()
+        s = env["summary"]
+        self.assertEqual(s["desktop_agent_mode"], "full-access")
+        self.assertTrue(s["desktop_skip_full_access_confirm"])
+        self.assertEqual(s["desktop_state_source"], "sqlite")
+        self.assertEqual(self.finding(env, "codex.desktop.full_access_mode")["severity"], "critical")
+        self.assertNotIn("private draft text", json.dumps(env))
+
+    def test_desktop_json_only_source(self):
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {"agent-mode-by-host-id": {"local": "full-access"}}}))
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_state_source"], "json")
+        self.assertEqual(s["desktop_agent_mode"], "full-access")
+        (self.home / ".codex-global-state.json").unlink()
+        self.assertEqual(self.collect()["summary"]["desktop_state_source"], "none")
+
+    def test_desktop_sqlite_overrides_stale_json(self):
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {"agent-mode-by-host-id": {"local": "full-access"}}}))
+        scope = "electron-owner-atoms:" + "b" * 64
+        self.write_sqlite([(scope, "agent-mode-by-host-id", {"local": "guardian-approvals"})])
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_agent_mode"], "guardian-approvals")
+        self.assertEqual(s["desktop_state_source"], "sqlite")
+
+    def test_desktop_sqlite_most_permissive_owner_wins(self):
+        self.write_sqlite([
+            ("electron-owner-atoms:" + "a" * 64, "agent-mode-by-host-id", {"local": "full-access"}),
+            ("electron-owner-atoms:" + "b" * 64, "permission-selection-by-host-id:local", {"kind": "agent-mode", "agentMode": "guardian-approvals"}),
+            ("electron-owner-atoms:" + "c" * 64, "heartbeat-thread-permissions-by-id", {"t1": {"approvalPolicy": "never"}}),
+        ])
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_agent_mode"], "full-access")
+        self.assertEqual(s["desktop_threads_approval_never"], 1)
+
+    def test_desktop_global_atom_state_overlay(self):
+        self.write_sqlite([("global", "electron-persisted-atom-state", {"agent-mode-by-host-id": {"local": "auto"}})])
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_agent_mode"], "auto")
+        self.assertEqual(s["desktop_state_source"], "sqlite")
+
+    def test_desktop_corrupt_sqlite_falls_back(self):
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {"agent-mode-by-host-id": {"local": "full-access"}}}))
+        self.write_sqlite([], corrupt=True)
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_state_source"], "json")
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "full-access")
+        self.assertTrue(any(f["id"] == "codex.config.parse_error" and "sqlite" in f["title"] for f in env["findings"]))
+
+    def test_desktop_mode_is_allowlisted(self):
+        for raw, expected in (("Guardian_Approvals", "guardian-approvals"), ("Read_Only", "read-only"),
+                              ("/home/example/private-dir", "other"), ("sk-fake-secret-canary", "other")):
+            self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {"agent-mode-by-host-id": {"local": raw}}}))
+            env = self.collect()
+            self.assertEqual(env["summary"]["desktop_agent_mode"], expected)
+            blob = json.dumps(env)
+            self.assertNotIn("private-dir", blob)
+            self.assertNotIn("secret-canary", blob)
+        self.write_sqlite([("electron-owner-atoms:" + "a" * 64, "agent-mode-by-host-id", {"local": "C:/fake/secret-canary"})])
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "other")
+        self.assertNotIn("secret-canary", json.dumps(env))
+
+    def test_sqlite_mode_replaces_both_stale_json_keys(self):
+        scope = "electron-owner-atoms:" + "a" * 64
+        # Stale JSON selection key must not override a newer SQLite agent-mode key.
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {
+            "permission-selection-by-host-id:local": {"kind": "agent-mode", "agentMode": "full-access"}}}))
+        self.write_sqlite([(scope, "agent-mode-by-host-id", {"local": "auto"})])
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "auto")
+        self.assertNotIn("codex.desktop.full_access_mode", {f["id"] for f in env["findings"]})
+        # And the other direction: stale JSON agent-mode vs newer SQLite selection.
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {
+            "agent-mode-by-host-id": {"local": "full-access"}}}))
+        (self.home / ".codex-global-state.sqlite").unlink()
+        self.write_sqlite([(scope, "permission-selection-by-host-id:local", {"kind": "agent-mode", "agentMode": "read-only"})])
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "read-only")
+        self.assertNotIn("codex.desktop.full_access_mode", {f["id"] for f in env["findings"]})
+
+    def test_sqlite_malformed_atoms_not_usable(self):
+        scope = "electron-owner-atoms:" + "a" * 64
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {"agent-mode-by-host-id": {"local": "full-access"}}}))
+        self.write_sqlite([
+            ("global", "electron-persisted-atom-state", {}),
+            (scope, "agent-mode-by-host-id", ["not", "a", "dict"]),
+            (scope, "permission-selection-by-host-id:local", {"kind": "agent-mode", "agentMode": 7}),
+            (scope, "skip-full-access-confirm", "yes"),
+            (scope, "heartbeat-thread-permissions-by-id", []),
+        ])
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_state_source"], "json")
+        self.assertEqual(s["desktop_agent_mode"], "full-access")
+        self.assertFalse(s["desktop_skip_full_access_confirm"])
+
+    def test_sqlite_malformed_does_not_erase_valid_values(self):
+        good, bad = "electron-owner-atoms:" + "a" * 64, "electron-owner-atoms:" + "b" * 64
+        self.write_sqlite([
+            ("global", "electron-persisted-atom-state", {"agent-mode-by-host-id": {"local": "auto"}}),
+            (bad, "agent-mode-by-host-id", {"local": 5}),
+            (good, "skip-full-access-confirm", True),
+        ])
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_agent_mode"], "auto")
+        self.assertTrue(s["desktop_skip_full_access_confirm"])
+        self.assertEqual(s["desktop_state_source"], "sqlite")
+
+    def test_local_mode_wins_over_remote_host(self):
+        scope = "electron-owner-atoms:" + "a" * 64
+        db = self.home / ".codex-global-state.sqlite"
+        # The remote key sorts first but the local representation must win.
+        self.write_sqlite([(scope, "agent-mode-by-host-id", {"a-remote": "full-access", "local": "read-only"})])
+        self.assertEqual(self.collect()["summary"]["desktop_agent_mode"], "read-only")
+        db.unlink()
+        self.write_sqlite([
+            (scope, "agent-mode-by-host-id", {"a-remote": "full-access"}),
+            (scope, "permission-selection-by-host-id:local", {"kind": "agent-mode", "agentMode": "auto"}),
+        ])
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "auto")
+        self.assertNotIn("codex.desktop.full_access_mode", {f["id"] for f in env["findings"]})
+
+    def test_sqlite_malformed_nested_atoms_do_not_erase_json(self):
+        scope = "electron-owner-atoms:" + "a" * 64
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {
+            "heartbeat-thread-permissions-by-id": {
+                "t1": {"approvalPolicy": "never", "sandboxPolicy": {"type": "dangerFullAccess"}}}}}))
+        self.write_sqlite([
+            (scope, "heartbeat-thread-permissions-by-id", {"x": "str", "y": 5, "z": ["l"], "w": {"approvalPolicy": 3}}),
+            (scope, "agent-mode-by-host-id", {"local": 5, "other": ""}),
+        ])
+        s = self.collect()["summary"]
+        self.assertEqual(s["desktop_thread_permissions"], 1)
+        self.assertEqual(s["desktop_threads_full_access"], 1)
+
+    def test_full_access_variants_share_one_normalisation(self):
+        scope = "electron-owner-atoms:" + "a" * 64
+        db = self.home / ".codex-global-state.sqlite"
+        for raw in ("Full Access", " full_access ", "FULL-ACCESS", "fullAccess", "danger_full_access"):
+            if db.exists():
+                db.unlink()
+            self.write_sqlite([(scope, "agent-mode-by-host-id", {"local": raw})])
+            env = self.collect()
+            self.assertEqual(env["summary"]["desktop_agent_mode"], "full-access", raw)
+            self.assertEqual(env["summary"]["effective_permissions"], "full-access (desktop app)", raw)
+            self.assertIn("codex.desktop.full_access_mode", {f["id"] for f in env["findings"]}, raw)
+        # Owner selection uses the same normalisation as the summary and findings.
+        db.unlink()
+        self.write_sqlite([
+            ("electron-owner-atoms:" + "0" * 64, "agent-mode-by-host-id", {"local": "read-only"}),
+            ("electron-owner-atoms:" + "1" * 64, "agent-mode-by-host-id", {"local": " Full Access "}),
+        ])
+        self.assertEqual(self.collect()["summary"]["desktop_agent_mode"], "full-access")
+
+    def _assert_quiet_json_fallback(self, make_db):
+        import sqlite3
+
+        self.write(".codex-global-state.json", json.dumps({"electron-persisted-atom-state": {"agent-mode-by-host-id": {"local": "full-access"}}}))
+        path = self.home / ".codex-global-state.sqlite"
+        con = sqlite3.connect(path)
+        make_db(con)
+        con.commit()
+        con.close()
+        return path
+
+    def test_sqlite_missing_settings_table_falls_back(self):
+        self._assert_quiet_json_fallback(lambda con: con.execute("CREATE TABLE other (a TEXT)"))
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_state_source"], "json")
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "full-access")
+
+    def test_sqlite_wrong_schema_falls_back(self):
+        self._assert_quiet_json_fallback(lambda con: con.execute("CREATE TABLE settings (name TEXT, data TEXT)"))
+        env = self.collect()
+        self.assertEqual(env["summary"]["desktop_state_source"], "json")
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "full-access")
+
+    def test_sqlite_locked_database_falls_back(self):
+        import sqlite3
+
+        path = self._assert_quiet_json_fallback(lambda con: (
+            con.execute("CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)"),
+            con.execute("INSERT INTO settings VALUES ('global', 'electron-persisted-atom-state', '{}')")))
+        locker = sqlite3.connect(path, isolation_level=None)
+        locker.execute("BEGIN EXCLUSIVE")
+        try:
+            env = self.collect()
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+        self.assertEqual(env["summary"]["desktop_state_source"], "json")
+        self.assertEqual(env["summary"]["desktop_agent_mode"], "full-access")
+
     def test_rules_unusual_line_separators(self):
         self.write("rules/default.rules", '# note \x0c\nprefix_rule(pattern=["git", "log"])\nprefix_rule(pattern=["ls"])\n')
         env = self.collect()
