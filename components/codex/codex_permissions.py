@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import os
 import re
+import sqlite3
 import tokenize
 from pathlib import Path
 
@@ -16,6 +18,165 @@ INTERPRETERS = {"powershell", "pwsh", "cmd", "bash", "sh", "zsh", "python", "pyt
 EXEC_FLAGS = {"-c", "-lc", "/c", "-command", "-encodedcommand", "-e", "-file", "-"}
 DECISION_MAP = {"allow": "allow", "prompt": "ask", "forbidden": "deny"}
 SEVERITY_DOWNGRADE = {"critical": "high", "high": "medium", "medium": "low"}
+
+
+# Only these atom keys are ever selected from the Desktop sqlite state; the other
+# rows hold prompt drafts and account data.
+DESKTOP_ATOM_KEYS = (
+    "agent-mode-by-host-id",
+    "permission-selection-by-host-id:local",
+    "skip-full-access-confirm",
+    "heartbeat-thread-permissions-by-id",
+    "preferred-non-full-access-agent-mode-by-host-id",
+)
+DESKTOP_MODE_KEYS = ("agent-mode-by-host-id", "permission-selection-by-host-id:local")
+
+
+KNOWN_MODES = {"full-access", "danger-full-access", "guardian-approvals", "read-only", "auto", "agent",
+               "chat", "workspace-write", "untrusted", "on-request", "never"}
+
+
+def _normalize_mode(mode):
+    """Map a raw mode value to an allowlisted enum; anything else becomes "other"."""
+    if not isinstance(mode, str):
+        return "other"
+    text = re.sub(r"[\s_]+", "-", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", mode.strip()).lower())
+    return text if text in KNOWN_MODES else "other"
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _atom_mode(atoms):
+    """Return the raw selected mode string, or "unset" when no usable string exists.
+
+    Local representations win over any remote host's mode.
+    """
+    modes = atoms.get("agent-mode-by-host-id")
+    if isinstance(modes, dict) and _text(modes.get("local")):
+        return modes["local"]
+    selection = atoms.get("permission-selection-by-host-id:local")
+    if isinstance(selection, dict) and selection.get("kind") == "agent-mode" and _text(selection.get("agentMode")):
+        return selection["agentMode"]
+    if isinstance(modes, dict):
+        for value in modes.values():
+            if _text(value):
+                return value
+    return "unset"
+
+
+def _is_full_access(mode):
+    return _normalize_mode(mode) in ("full-access", "danger-full-access")
+
+
+def _valid_thread(thread):
+    if not isinstance(thread, dict):
+        return False
+    if "sandboxPolicy" in thread and not isinstance(thread["sandboxPolicy"], dict):
+        return False
+    return all(isinstance(thread[k], str) for k in ("approvalPolicy", "approvalsReviewer") if k in thread)
+
+
+def _clean_atom(key, value):
+    """Return the shape-checked atom (malformed nested entries dropped) or None."""
+    if key == "skip-full-access-confirm":
+        return value if isinstance(value, bool) else None
+    if key == "agent-mode-by-host-id":
+        return value if isinstance(value, dict) and any(_text(v) for v in value.values()) else None
+    if key == "permission-selection-by-host-id:local":
+        ok = isinstance(value, dict) and value.get("kind") == "agent-mode" and _text(value.get("agentMode"))
+        return value if ok else None
+    if key == "heartbeat-thread-permissions-by-id":
+        if not isinstance(value, dict):
+            return None
+        kept = {k: v for k, v in value.items() if isinstance(k, str) and _valid_thread(v)}
+        return kept or None
+    if key == "preferred-non-full-access-agent-mode-by-host-id":
+        return value if isinstance(value, dict) and any(_text(v) for v in value.values()) else None
+    return value if isinstance(value, dict) and value else None
+
+
+def _valid_atom(key, value):
+    return _clean_atom(key, value) is not None
+
+
+def read_desktop_sqlite(path):
+    """Read allowlisted Desktop atoms from .codex-global-state.sqlite (read-only).
+
+    Returns (atoms, error). atoms is None when the file is missing or has no
+    usable rows. Owner scopes that disagree resolve to the most permissive mode.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return None, None
+    marks = ",".join("?" for _ in DESKTOP_ATOM_KEYS)
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    except sqlite3.Error:
+        return None, "cannot open database"
+    try:
+        # The persisted-state blob is a JSON object in the legacy file shape.
+        persisted = con.execute(
+            "SELECT value FROM settings WHERE scope='global' AND key='electron-persisted-atom-state'"
+        ).fetchone()
+        owners = con.execute(
+            f"SELECT scope, key, value FROM settings WHERE scope LIKE 'electron-owner-atoms:%' AND key IN ({marks})",
+            DESKTOP_ATOM_KEYS,
+        ).fetchall()
+    except sqlite3.Error:
+        return None, "cannot read database"
+    finally:
+        con.close()
+
+    def parse(text):
+        if isinstance(text, bytes):
+            try:
+                text = text.decode("utf-8")
+            except UnicodeError:
+                return None
+        if not isinstance(text, str):
+            return None
+        try:
+            return json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+
+    atoms = {}
+    blob = parse(persisted[0]) if persisted else None
+    if isinstance(blob, dict):
+        atoms.update({k: _clean_atom(k, v) for k, v in blob.items() if k in DESKTOP_ATOM_KEYS and _valid_atom(k, v)})
+    scopes = {}
+    for scope, key, value in owners:
+        parsed = parse(value)
+        cleaned = _clean_atom(key, parsed) if key in DESKTOP_ATOM_KEYS else None
+        if cleaned is not None:
+            scopes.setdefault(scope, {})[key] = cleaned
+    if scopes:
+        if any(_atom_mode(rows) != "unset" for rows in scopes.values()):
+            for key in DESKTOP_MODE_KEYS:
+                atoms.pop(key, None)
+        chosen = None
+        for scope in sorted(scopes):
+            rows = scopes[scope]
+            for key, value in rows.items():
+                if key == "heartbeat-thread-permissions-by-id":
+                    merged = atoms.get(key)
+                    atoms[key] = {**(merged if isinstance(merged, dict) else {}), **{f"{scope}/{k}": v for k, v in value.items()}}
+                elif key == "skip-full-access-confirm":
+                    atoms[key] = atoms.get(key) is True or value is True
+                elif key not in DESKTOP_MODE_KEYS:
+                    atoms[key] = value
+            mode = _atom_mode(rows)
+            if mode == "unset":
+                continue
+            if chosen is None or (_is_full_access(mode) and not _is_full_access(chosen[0])):
+                chosen = (mode, rows)
+        if chosen is not None:
+            for key in DESKTOP_MODE_KEYS:
+                if key in chosen[1]:
+                    atoms[key] = chosen[1][key]
+    return (atoms if atoms else None), None
 
 
 def evaluate_permission_keys(data, *, layer_label="user config.toml"):
@@ -146,7 +307,8 @@ def collect_permissions(tp, rules, findings, *, repo_roots=None, managed_dirs=No
                    managed_default_permissions="", desktop_agent_mode="unset",
                    desktop_skip_full_access_confirm=False, desktop_thread_permissions=0,
                    desktop_threads_full_access=0, desktop_threads_approval_never=0,
-                   desktop_threads_auto_review=0, desktop_threads_network=0)
+                   desktop_threads_auto_review=0, desktop_threads_network=0,
+                   desktop_state_source="none")
 
     def load(path, label, json=False):
         data, error = (load_jsonc if json else load_toml)(path)
@@ -342,21 +504,30 @@ def collect_permissions(tp, rules, findings, *, repo_roots=None, managed_dirs=No
 
     state = load(tp.codex_home / ".codex-global-state.json", ".codex-global-state.json", True)
     atoms = state.get("electron-persisted-atom-state", {})
+    source = "json" if isinstance(atoms, dict) and atoms else "none"
+    atoms = dict(atoms) if isinstance(atoms, dict) else {}
+    db_atoms, db_error = read_desktop_sqlite(tp.codex_home / ".codex-global-state.sqlite")
+    if db_error:
+        findings.append(make_finding("codex.config.parse_error", "low", "General Tooling",
+                                     "Codex could not parse .codex-global-state.sqlite", sample_redacted=db_error))
+    if db_atoms is not None:
+        if _atom_mode(db_atoms) != "unset":
+            # A newer SQLite mode replaces both mode keys so stale JSON cannot override it.
+            for key in DESKTOP_MODE_KEYS:
+                atoms.pop(key, None)
+        atoms.update(db_atoms)
+        source = "sqlite"
+    summary["desktop_state_source"] = source
     if isinstance(atoms, dict):
-        modes = atoms.get("agent-mode-by-host-id", {})
-        mode = modes.get("local", next(iter(modes.values()), "unset")) if isinstance(modes, dict) else "unset"
-        selection = atoms.get("permission-selection-by-host-id:local", {})
-        if mode == "unset" and isinstance(selection, dict) and selection.get("kind") == "agent-mode":
-            mode = selection.get("agentMode", "unset")
+        mode = _atom_mode(atoms)
         # Only the selected permission-mode value is read into evidence.
-        normalized_mode = re.sub(r"[-_]", "", str(mode)).lower()
-        full = normalized_mode in ("fullaccess", "dangerfullaccess")
+        full = _is_full_access(mode)
         if full:
             summary["desktop_agent_mode"] = "full-access"
-        elif isinstance(mode, str):
-            summary["desktop_agent_mode"] = sanitize_text(mode[:64])
-        else:
+        elif mode == "unset":
             summary["desktop_agent_mode"] = "unset"
+        else:
+            summary["desktop_agent_mode"] = _normalize_mode(mode)
         summary["desktop_skip_full_access_confirm"] = atoms.get("skip-full-access-confirm") is True
         threads = atoms.get("heartbeat-thread-permissions-by-id", {})
         if isinstance(threads, dict):
