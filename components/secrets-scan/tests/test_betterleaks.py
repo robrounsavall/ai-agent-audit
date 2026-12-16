@@ -208,6 +208,34 @@ class TestCollectWithBetterleaks(unittest.TestCase):
             self.assertTrue(all(not h["secret"] for h in hits))
             self.assertNotIn("SENT", json.dumps(env))
 
+    def test_agy_secret_is_redacted_when_resolve_expands_a_short_name(self):
+        # Windows CI resolves RUNNER~1 to the long profile name. The native
+        # root is still the short path, and the hit must be redacted anyway.
+        real_resolve = Path.resolve
+
+        def expand_short(self, *args, **kwargs):
+            resolved = real_resolve(self, *args, **kwargs)
+            return Path(str(resolved).replace(
+                f"{os.sep}RUNNER~1{os.sep}", f"{os.sep}runneradmin{os.sep}"
+            ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chat-history").mkdir()
+            history = root / "RUNNER~1" / "custom" / "history.jsonl"
+            history.parent.mkdir(parents=True)
+            history.touch()
+            result = [{"RuleID": "generic", "File": "antigravity/day.md",
+                       "Secret": "SENTINEL-SECRET-WITH-A-LONG-TAIL"}]
+            with mock.patch.object(Path, "resolve", expand_short), \
+                    mock.patch.object(ss, "find_scanner", return_value=("gitleaks", "gitleaks")), \
+                    mock.patch.object(ss, "run_gitleaks", return_value=(result, None)):
+                env, ok, hits = ss.collect(root, [], root / "out", native_roots=[history])
+            self.assertTrue(ok)
+            self.assertEqual(len(hits), 2)
+            self.assertTrue(all(not h["secret"] for h in hits))
+            self.assertNotIn("SENT", json.dumps(env))
+
     def test_summary_findings_and_csv(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
