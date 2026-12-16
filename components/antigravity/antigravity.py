@@ -554,19 +554,28 @@ def _workspace_basename(uri: str) -> str:
 
 def _read_index(path: Path, *, immutable: bool) -> dict:
     uri = path.resolve().as_uri() + "?mode=ro" + ("&immutable=1" if immutable else "")
-    with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as con:
-        if not con.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='conversation_summaries' AND type='table'"
-        ).fetchone():
-            return {"error": "no conversation_summaries table"}
-        columns = {row[1] for row in con.execute("PRAGMA table_info(conversation_summaries)")}
-        wanted = [
-            "step_count", "last_modified_time", "last_user_input_time", "workspace_uris",
-            "status", "source", "agent_name", "parent_conversation_id", "killed",
-        ]
-        selected = [c for c in wanted if c in columns]
-        rows = con.execute(f"SELECT {', '.join(selected) or '1'} FROM conversation_summaries")
-        return _summarize_rows(rows, selected)
+    # Close the cursor before the connection. A query that raises leaves the
+    # SELECT statement open, and on Windows sqlite3_close then keeps the file
+    # locked until that cursor is garbage-collected (WinError 32). The caller
+    # deletes the WAL copy only after this returns, so both closes must finish
+    # first.
+    con = sqlite3.connect(uri, uri=True, timeout=0.2)
+    try:
+        with closing(con.cursor()) as cur:
+            if not cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='conversation_summaries' AND type='table'"
+            ).fetchone():
+                return {"error": "no conversation_summaries table"}
+            columns = {row[1] for row in cur.execute("PRAGMA table_info(conversation_summaries)")}
+            wanted = [
+                "step_count", "last_modified_time", "last_user_input_time", "workspace_uris",
+                "status", "source", "agent_name", "parent_conversation_id", "killed",
+            ]
+            selected = [c for c in wanted if c in columns]
+            cur.execute(f"SELECT {', '.join(selected) or '1'} FROM conversation_summaries")
+            return _summarize_rows(cur, selected)
+    finally:
+        con.close()
 
 
 def read_conversation_index(db_path: Path) -> dict | None:
