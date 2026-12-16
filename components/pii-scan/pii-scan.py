@@ -725,14 +725,7 @@ def default_targets(raw_root: Path, tp: paths.ToolPaths) -> list[Path]:
     """
     candidates = [
         raw_root / "chat-history",
-        tp.claude_projects,
-        tp.codex_sessions,
-        tp.cursor_projects,
-        tp.grok_sessions,
-        tp.antigravity_brain,
-        tp.antigravity_logs,
-        tp.antigravity_history,
-        tp.antigravity_home / "cli.log",
+        *paths.native_chat_dirs(tp),
     ]
     return [c for c in candidates if c.exists()]
 

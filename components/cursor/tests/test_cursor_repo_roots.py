@@ -46,7 +46,7 @@ class TestCursorRepoRoots(unittest.TestCase):
                 grok_project_config=None,
                 sources={},
             )
-            with mock.patch.dict(os.environ, {"USERPROFILE": str(home)}):
+            with mock.patch.dict(os.environ, {"AISCAN_PLATFORM": "win32", "USERPROFILE": str(home)}):
                 self.assertIn(repo_root, cursor.default_repo_roots())
                 envelope = cursor.collect(tp, repo_roots=None)
                 explicit = cursor.collect(tp, repo_roots=[])

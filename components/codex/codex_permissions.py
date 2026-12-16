@@ -10,6 +10,7 @@ import sqlite3
 import tokenize
 from pathlib import Path
 
+from platform_paths import PlatformPaths
 from common import clip_sanitized, default_repo_roots, make_finding, make_rule, sanitize_text
 from configfmt import MAX_CONFIG_BYTES, load_jsonc, load_toml
 
@@ -475,7 +476,7 @@ def collect_permissions(tp, rules, findings, *, repo_roots=None, managed_dirs=No
         findings.append(make_finding("codex.rules.saved_allow", "low", "Shell Execution", f"Codex has {saved} saved always-allow command rules", evidence_count=saved, tags=["durable_allowlist"]))
 
     if managed_dirs is None:
-        managed_dirs = [Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "OpenAI" / "Codex"] if os.name == "nt" else [Path("/etc/codex")]
+        managed_dirs = [PlatformPaths().codex_policy]
     for folder in managed_dirs:
         folder = Path(folder)
         requirements = folder / "requirements.toml"

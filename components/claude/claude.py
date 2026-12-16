@@ -36,6 +36,7 @@ except ImportError:  # pragma: no cover - non-Windows fallback
 
 import paths
 import wsl
+from platform_paths import PlatformPaths
 from common import (
     APPDATA,
     add_base_args,
@@ -224,7 +225,7 @@ def discover_settings(
     claude_home: Path,
     repo_roots: list[Path],
 ) -> list[tuple[str, str, Path]]:
-    """Return (scope, scope_label, path) for user and project Claude settings.
+    """Return (scope, scope_label, path) for user, managed and project Claude settings.
 
     Project files are <repo>/.claude/settings.json and settings.local.json.
     ~/.claude/projects is the transcript store and is not searched.
@@ -247,6 +248,7 @@ def discover_settings(
     for name in ("settings.json", "settings.local.json"):
         add("user", "global", claude_home / name)
 
+    add("managed", "managed", PlatformPaths().claude_policy)
     if scope_matches(scope_filter, "project"):
         for repo in _repo_candidates(repo_roots):
             label = repo.name or "project"

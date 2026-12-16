@@ -27,12 +27,9 @@ UI_TOKEN_FILENAME = "ui-token"
 
 def default_data_dir() -> Path:
     """Per-user data folder. ``%LOCALAPPDATA%\\aiscan\\hub`` on Windows."""
-    local = os.environ.get("LOCALAPPDATA", "").strip()
-    if local:
-        return Path(local) / "aiscan" / "hub"
-    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
-    return base / "aiscan" / "hub"
+    from platform_paths import PlatformPaths
+
+    return PlatformPaths().hub_root
 
 
 def resolve_db_path(explicit: str | os.PathLike[str] | None = None) -> Path:

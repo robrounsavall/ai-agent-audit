@@ -121,6 +121,14 @@ class TestVersionAndPreference(unittest.TestCase):
         with mock.patch.object(ss.subprocess, "run", return_value=_proc("weird", returncode=1)):
             self.assertIsNone(ss.betterleaks_major("betterleaks"))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable lookup")
+    def test_extensionless_scanner_on_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "gitleaks"
+            binary.touch(mode=0o700)
+            with mock.patch.dict(os.environ, {"PATH": tmp}, clear=True):
+                self.assertEqual(ss.find_scanner(), ("gitleaks", str(binary)))
+
     def _which(self, available):
         return lambda name: f"/bin/{name}" if name in available else None
 

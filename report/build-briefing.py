@@ -2466,7 +2466,7 @@ def _prefix_rule_display(rule: dict[str, Any], text: str) -> str:
 
 def _compact_command_text(text: str, limit: int = 180) -> str:
     compact = str(text).replace("\\\\", "\\").strip()
-    home = str(Path.home())
+    home = str(_common.USERPROFILE)
     if home:
         compact = compact.replace(home, "%USERPROFILE%")
     compact = re.sub(

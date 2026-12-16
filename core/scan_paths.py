@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from datetime import datetime
 from pathlib import Path
+
+from platform_paths import PlatformPaths
 
 ENV_SCANS_ROOT = "AISCAN_SCANS_ROOT"
 LATEST_FILENAME = "latest.txt"
@@ -27,20 +28,15 @@ def default_scans_root() -> Path:
     is ``%USERPROFILE%\\aiscan\\scans`` on Windows, or ``~/aiscan/scans``.
     The path is not created and does not have to exist.
     """
-    env = os.environ.get(ENV_SCANS_ROOT, "").strip()
-    if env:
-        return Path(env)
-    home = os.environ.get("USERPROFILE", "").strip()
-    base = Path(home) if home else Path.home()
-    return base / "aiscan" / "scans"
+    return PlatformPaths().scans_root
 
 
 def legacy_results_root() -> Path | None:
     """``%LOCALAPPDATA%\\aiscan-results``, or None when that env is unset."""
-    local = os.environ.get("LOCALAPPDATA", "").strip()
+    local = PlatformPaths().legacy_local
     if not local:
         return None
-    return Path(local) / LEGACY_RESULTS_DIRNAME
+    return local / LEGACY_RESULTS_DIRNAME
 
 
 def parse_folder_stamp(name: str) -> datetime | None:

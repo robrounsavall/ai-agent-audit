@@ -34,6 +34,7 @@ from pathlib import Path
 
 import agy
 import compressed
+import paths
 from common import (
     add_base_args,
     compute_scope_hash,
@@ -50,7 +51,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 COLLECTOR = "secrets-scan"
 
@@ -851,6 +852,8 @@ def main() -> None:
         metavar="DIR",
         help="Native source dir to scan directly (repeatable; e.g. ~/.claude/projects, ~/.codex/sessions)",
     )
+    parser.add_argument("--include-native", action="store_true",
+                        help="Include the configured native chat directories")
     args = parser.parse_args()
     evidence_root = validate_evidence_root(args.evidence_root)
     raw_root = resolve_raw_root(evidence_root, args.raw_root)
@@ -861,6 +864,9 @@ def main() -> None:
         repo_roots = default_repo_roots()
 
     native_roots = [Path(p).expanduser().resolve() for p in args.native_roots] if args.native_roots else None
+
+    if args.include_native:
+        native_roots = (native_roots or []) + [p.resolve() for p in paths.native_chat_dirs(paths.resolve_tool_paths())]
 
     # --dry-run prints the envelope and writes nothing, including raw/.
     # The output folder is still excluded from the scan so a previous run's

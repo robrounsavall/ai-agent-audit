@@ -24,7 +24,7 @@ class DefaultRootTests(unittest.TestCase):
     def test_blank_env_falls_back_to_userprofile(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
-            env = {"USERPROFILE": str(home), "AISCAN_SCANS_ROOT": "  "}
+            env = {"AISCAN_PLATFORM": "win32", "USERPROFILE": str(home), "AISCAN_SCANS_ROOT": "  "}
             with mock.patch.dict(os.environ, env, clear=False):
                 os.environ["AISCAN_SCANS_ROOT"] = "  "
                 self.assertEqual(
@@ -127,7 +127,7 @@ class LegacyRootTests(unittest.TestCase):
             local = Path(tmp) / "local"
             results = local / "aiscan-results"
             results.mkdir(parents=True)
-            with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(local)}, clear=False):
+            with mock.patch.dict(os.environ, {"AISCAN_PLATFORM": "win32", "LOCALAPPDATA": str(local)}, clear=False):
                 self.assertEqual(scan_paths.legacy_scan_roots(), [])
                 scan = results / "20261018-090000"
                 (scan / "evidence").mkdir(parents=True)

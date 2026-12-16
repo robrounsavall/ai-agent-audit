@@ -44,6 +44,17 @@ def tool_paths(root: Path, home: Path) -> claude.paths.ToolPaths:
 
 
 class TestProjectSettings(unittest.TestCase):
+    def test_managed_policy_in_full_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "testuser"
+            policy = Path(tmp) / "managed-settings.json"
+            policy.write_text("{}", encoding="utf-8")
+            with mock.patch.object(claude, "PlatformPaths") as roots:
+                roots.return_value.claude_policy = policy
+                self.assertEqual(claude.discover_settings("all", home, []),
+                                 [("managed", "managed", policy)])
+                self.assertEqual(claude.discover_settings("workspace", home, []), [])
+
     def test_repo_settings_found_transcripts_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 import paths
+from platform_paths import PlatformPaths
 from common import (
     add_base_args,
     compute_scope_hash,
@@ -60,7 +61,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 COLLECTOR = "accounts"
 
@@ -1043,7 +1044,7 @@ def parse_hosts_users(text: str) -> list[tuple[str, str]]:
 
 
 def gh_rows(locs: Locations) -> list[dict[str, str]]:
-    fallback = locs.gh_hosts[0] if locs.gh_hosts else locs.home / ".config" / "gh" / "hosts.yml"
+    fallback = locs.gh_hosts[0] if locs.gh_hosts else locs.roots.config / "gh" / "hosts.yml"
     source = display_source(fallback, locs.home, locs.appdata)
     for path in locs.gh_hosts:
         text = read_text_limited(path, TEXT_LIMIT)
@@ -1367,20 +1368,20 @@ def collect(locs: Locations, environ: Mapping[str, str] | None = None) -> dict[s
 
 
 def locations_from_runtime(tp: paths.ToolPaths, repo_roots: list[Path], env: Mapping[str, str]) -> Locations:
-    home = Path(env.get("USERPROFILE") or env.get("HOME") or str(Path.home()))
-    appdata = Path(env.get("APPDATA") or (home / "AppData" / "Roaming"))
+    roots = PlatformPaths(env=env)
+    home, appdata = roots.home, roots.appdata
     gh_hosts: list[Path] = []
     gh_config = env.get("GH_CONFIG_DIR")
     if gh_config:
         gh_hosts.append(Path(gh_config) / "hosts.yml")
     gh_hosts.append(appdata / "GitHub CLI" / "hosts.yml")
-    gh_hosts.append(home / ".config" / "gh" / "hosts.yml")
+    gh_hosts.append(roots.config / "gh" / "hosts.yml")
     gitconfigs: list[Path] = []
     git_global = env.get("GIT_CONFIG_GLOBAL")
     if git_global:
         gitconfigs.append(Path(git_global))
     gitconfigs.append(home / ".gitconfig")
-    gitconfigs.append(home / ".config" / "git" / "config")
+    gitconfigs.append(roots.config / "git" / "config")
     return Locations(
         home=home,
         appdata=appdata,

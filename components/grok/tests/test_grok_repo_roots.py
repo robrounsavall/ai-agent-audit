@@ -22,7 +22,7 @@ class TestGrokRepoRoots(unittest.TestCase):
             config.parent.mkdir()
             config.write_text('model = "grok-code-fast-1"\n', encoding="utf-8")
 
-            with mock.patch.dict(os.environ, {"USERPROFILE": str(home)}):
+            with mock.patch.dict(os.environ, {"AISCAN_PLATFORM": "win32", "USERPROFILE": str(home)}):
                 self.assertIn(repo_root, grok.default_repo_roots())
                 self.assertIn(
                     config,

@@ -18,10 +18,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from platform_paths import PlatformPaths
 from tool_version import tool_version
 
-USERPROFILE = Path(os.environ.get("USERPROFILE", Path.home()))
-APPDATA = Path(os.environ.get("APPDATA", USERPROFILE / "AppData" / "Roaming"))
+ROOTS = PlatformPaths()
+USERPROFILE = ROOTS.home
+APPDATA = ROOTS.appdata
 
 # JSON under evidence/ that is not a collector envelope. The agent summary,
 # scan diff, and briefing all skip these stems.
@@ -42,7 +44,7 @@ DEFAULT_REPO_ROOT_EXTRA = (
 
 def default_repo_roots() -> list[Path]:
     """Return the default repo roots that exist under the user profile."""
-    home = Path(os.environ.get("USERPROFILE", Path.home()))
+    home = PlatformPaths().home
     roots = [home / name for name in DEFAULT_REPO_ROOT_NAMES]
     roots += [home.joinpath(*parts) for parts in DEFAULT_REPO_ROOT_EXTRA]
     return [r for r in roots if r.exists()]
