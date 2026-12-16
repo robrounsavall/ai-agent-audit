@@ -1082,7 +1082,21 @@ def collect_grok(buckets, include_tool_details, root, problems=None):
                 add_entry(buckets, fallback_ts, "Grok", role, text, str(jsonl), workspace)
 
 
-_AGY_USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+_AGY_REQUEST_OPEN = "<USER_REQUEST>"
+_AGY_REQUEST_CLOSE = "</USER_REQUEST>"
+
+
+def _agy_user_request(text):
+    """Text inside the first <USER_REQUEST> block, or the whole text when there is none.
+
+    Plain string search keeps this linear however the transcript is shaped.
+    """
+    start = text.find(_AGY_REQUEST_OPEN)
+    if start < 0:
+        return text
+    start += len(_AGY_REQUEST_OPEN)
+    end = text.find(_AGY_REQUEST_CLOSE, start)
+    return text[start:end].strip() if end >= 0 else text
 
 
 def _agy_workspace_labels(brain_root):
@@ -1144,9 +1158,7 @@ def collect_antigravity(buckets, include_tool_details, root, problems=None):
                         continue
                     if kind == "USER_INPUT":
                         role = "user"
-                        match = _AGY_USER_REQUEST_RE.search(text)
-                        if match:
-                            text = match.group(1)
+                        text = _agy_user_request(text)
                     elif kind == "PLANNER_RESPONSE":
                         role = "assistant"
                     elif include_tool_details:

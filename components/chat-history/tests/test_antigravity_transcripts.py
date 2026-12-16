@@ -142,3 +142,18 @@ class TestCollectAntigravity(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UserRequestExtractionTests(unittest.TestCase):
+    def test_unwrapped_and_unclosed_text_is_kept(self):
+        self.assertEqual(ch._agy_user_request("<USER_REQUEST>\n hi \n</USER_REQUEST>\nmeta"), "hi")
+        self.assertEqual(ch._agy_user_request("plain"), "plain")
+        self.assertEqual(ch._agy_user_request("<USER_REQUEST> open only"), "<USER_REQUEST> open only")
+
+    def test_many_unclosed_openers_do_not_stall(self):
+        import time
+        text = "<USER_REQUEST>   " * 20000
+        started = time.monotonic()
+        ch._agy_user_request(text)
+        self.assertLess(time.monotonic() - started, 2)
+
