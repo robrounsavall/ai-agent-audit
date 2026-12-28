@@ -134,7 +134,9 @@ class DeviceCheck(unittest.TestCase):
             with mock.patch.object(dc, "_directory", lambda p: p.is_relative_to(self.home) and check_dir(p)):
                 summary, _ = dc.scan_device_check(platform=platform, env={}, home=self.home)
             self.assertEqual(summary["hardware_keys"]["count"], 1)
-            self.assertIn("app.asar:heavyWorkWorker", summary["artifacts_found"])
+            self.assertTrue(summary["installs"][0]["asar"]["indicators"]["heavyWorkWorker"])
+            self.assertEqual(summary["status"], "not_detected")
+            self.assertEqual(summary["artifacts_found"], [])
 
     def test_scope(self):
         tp = SimpleNamespace(claude_home=self.home / "missing")
@@ -338,3 +340,40 @@ class DeviceCheck(unittest.TestCase):
         self.assertEqual(result["status"], "unreadable")
         self.assertEqual(result["installs"][0]["version"], "1.10")
         self.assertEqual(result["leftover_remnants"]["status"], "present")
+
+    def test_worker_only_archive(self):
+        self.root = self.home / "Claude_20.3155.2.0_x64__pub"
+        folder = self.root / "app/resources"
+        folder.mkdir(parents=True)
+        (folder / "app.asar").write_bytes(asar(
+            {"src": {"files": {"heavyWorkWorker.js": {}}}}, b"heavyWorkWorker"))
+        result, findings = self.scan()
+        self.assertEqual(result["installs"][0]["version"], "20.3155.2.0")
+        self.assertTrue(result["installs"][0]["asar"]["indicators"]["heavyWorkWorker"])
+        self.assertEqual(result["installs"][0]["artifacts"], [])
+        self.assertEqual(result["status"], "not_detected")
+        self.assertEqual(result["active_scanner"], dict(status="not_detected", artifacts=[]))
+        self.assertEqual(result["artifacts_found"], [])
+        self.assertEqual(result["leftover_remnants"]["artifacts"], [])
+        self.assertEqual([f["id"] for f in findings if f["id"] == "claude.device_check.present"], [])
+        # With a scanner marker present, the worker stays as supporting context.
+        (folder / "app.asar").write_bytes(asar(
+            {"src": {"files": {"heavyWorkWorker.js": {}}}}, b"heavyWorkWorker device_check_token"))
+        result, findings = self.scan()
+        self.assertEqual(result["status"], "detected")
+        self.assertEqual(result["artifacts_found"],
+                         ["app.asar:device_check_token", "app.asar:heavyWorkWorker"])
+
+    def test_worker_only_superseded_folder(self):
+        old = self.root / "app-20.3155.1/resources"
+        current = self.root / "app-20.3155.2/resources"
+        old.mkdir(parents=True)
+        current.mkdir(parents=True)
+        (old / "app.asar").write_bytes(asar({"heavyWorkWorker.js": {}}, b"heavyWorkWorker"))
+        (current / "app.asar").write_bytes(asar({"heavyWorkWorker.js": {}}, b"heavyWorkWorker"))
+        result, findings = self.scan()
+        self.assertEqual(result["status"], "not_detected")
+        self.assertEqual([i["artifacts"] for i in result["installs"]], [[], []])
+        self.assertEqual(result["leftover_remnants"]["status"], "none")
+        self.assertEqual(result["leftover_remnants"]["artifacts"], [])
+        self.assertEqual(findings, [])
