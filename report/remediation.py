@@ -299,6 +299,14 @@ _EXACT: dict[str, Guide] = {
             "Exclude those folders from cloud sync and from backups that leave the machine.",
         ],
     },
+    "claude.device_check.leftover_remnants": {
+        "risk": "Older installation folders, log markers and hardware keys can persist after an update.",
+        "steps": ["Check the active scanner status to assess the installed app."],
+    },
+    "claude.device_check.present": {
+        "risk": "These artifacts belong to Anthropic's device-check component in Claude Desktop.",
+        "steps": ["Their presence is expected. No action is needed."],
+    },
     "claude.history.global_prompt_log": {
         "risk": "~/.claude/history.jsonl records every prompt typed into Claude Code, across all projects, in plaintext.",
         "steps": [

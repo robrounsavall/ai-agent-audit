@@ -20,6 +20,7 @@ def ids(findings):
     return {f["id"] for f in findings}
 
 
+@mock.patch.object(claude, "scan_device_check", new=lambda: ({}, []))
 class TestCollectPermissionMode(unittest.TestCase):
     def run_collect(self, settings=None, version=None, local_settings=None, scope="all"):
         with tempfile.TemporaryDirectory() as tmp:
