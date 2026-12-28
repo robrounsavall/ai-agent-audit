@@ -115,8 +115,10 @@ fi
 
 if [[ $agent_mode == yes ]]; then export AISCAN_AGENT_MODE=1; fi
 
-version=dev
-if [[ -f $repo/VERSION ]]; then version=$(tr -d '[:space:]' < "$repo/VERSION"); fi
+# Same source as aiscan.ps1: git describe in a checkout, VERSION in a release
+# zip. A checkout that is not on a release tag must not print a bare release.
+version=$("$python_bin" "$repo/core/tool_version.py" 2>/dev/null) || version=
+version=${version:-dev}
 export AISCAN_VERSION=$version
 
 alloc=(--alloc)
