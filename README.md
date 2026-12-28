@@ -1,18 +1,26 @@
 # ai-agent-audit (aiscan)
 
-aiscan is an offline scanner that shows what AI coding agents can
-reach and do on a machine. One command inventories what Claude Code, Claude
-Cowork, Cursor, Codex, GitHub Copilot, Grok Build, Grok Bot and Antigravity CLI
-(`agy`) are allowed to do, what chat history they keep locally, and where
-secrets may have ended up.
+aiscan is an offline scanner for Windows, macOS, and Linux that shows
+what AI coding agents can reach and do on a machine. One command
+inventories what Claude Code, Claude Cowork, Cursor, Codex, GitHub
+Copilot, Grok Build, Grok Bot and Antigravity CLI (`agy`) are
+allowed to do, what chat history they keep locally, and where
+secrets may have ended up. It also shows Claude Desktop device-check
+visibility: the installed Desktop versions, whether the current install
+carries device-check scanner code (`umber-finch` / `device_check_token`),
+and any leftover log or hardware key traces.
 The output is an evidence folder and a one-file HTML briefing. Raw chat
 transcripts stay in the local `raw/` directory. By default the evidence and
 the briefing are unredacted: they can include real paths, usernames,
-hostnames, and secret samples. Pass `-Redact` to mask those in the evidence
-and the briefing. `-Redact` does not clean `raw/`.
+hostnames, and secret samples. On Windows, pass `-Redact` to mask those in
+the evidence and the briefing. `-Redact` does not clean `raw/`. `aiscan.sh`
+on macOS and Linux has no `--redact` option.
 
 Current release: **[v0.3.1](https://github.com/robrounsavall/ai-agent-audit/releases/tag/v0.3.1)**
-(2026-11-12). What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+(2026-11-12). That release is Windows only. macOS and Linux support and
+the Claude Desktop device-check section are on `main` and are not in a
+tagged release yet. What changed in each release is in
+[CHANGELOG.md](CHANGELOG.md).
 
 [![Sample briefing, synthetic data](docs/briefing-screenshot.png)](https://robrounsavall.github.io/ai-agent-audit/sample-report.html)
 
@@ -27,10 +35,13 @@ gaps. See [docs/report-v2.md](docs/report-v2.md).
 
 ### macOS and Linux
 
-From a checkout of this branch, use Bash and Python 3.11 or newer.
-No pip install is needed.
+Clone `main` from GitHub, then use Bash and Python 3.11 or newer.
+No pip install is needed. The latest release, v0.3.1, does not include
+`aiscan.sh`, and there is no release installer for macOS or Linux yet.
 
 ```bash
+git clone https://github.com/robrounsavall/ai-agent-audit.git
+cd ai-agent-audit
 ./aiscan.sh all --briefing
 ./aiscan.sh cursor --out-dir "$HOME/audit runs"
 bash scripts/test-component.sh core
@@ -44,7 +55,9 @@ Hub commands remain separate. Each run creates a
 dated folder under `~/aiscan/scans`. Set `AISCAN_SCANS_ROOT` to change
 that parent or use `--out-dir` for one run. With `--briefing`, the HTML
 file is `briefing/briefing.html` inside the dated folder, and the script
-prints an `open` command for it on macOS. Keep the whole folder private. It can contain credentials
+prints an `open` command for it on macOS, or an `xdg-open` command on
+Linux. Add `--lang es` for a Spanish briefing. `aiscan.sh` has no
+`--redact` option. Keep the whole folder private. It can contain credentials
 and raw conversations.
 
 On macOS, Claude Desktop and Cowork use `~/Library/Application Support/Claude`.
@@ -75,8 +88,10 @@ You need Windows 10/11, PowerShell 5.1+ and Python 3.11+ on PATH. See
 & ([scriptblock]::Create((irm https://github.com/robrounsavall/ai-agent-audit/releases/latest/download/get-aiscan.ps1))) all -Briefing
 ```
 
-That downloads the release zip, checks its SHA256, runs every offline
-collector, and opens the HTML briefing. Details are in
+That downloads the latest release zip (v0.3.1), checks its SHA256, runs
+every offline collector, and opens the HTML briefing. The v0.3.1 release
+does not include the Claude Desktop device-check section. For that, clone
+`main` and use Option 2. Details are in
 [Run without cloning](#run-without-cloning).
 
 **Option 2: clone the repo.**
@@ -235,6 +250,9 @@ On macOS or Linux, put an optional scanner on PATH as `betterleaks`, `gitleaks` 
 
 ## Run without cloning
 
+The release installer is for Windows. On macOS or Linux, clone `main` and
+use [`aiscan.sh`](#macos-and-linux).
+
 Each [GitHub release](https://github.com/robrounsavall/ai-agent-audit/releases)
 carries a versioned zip (`aiscan-<version>.zip`), its SHA256 file, and a small
 installer, `get-aiscan.ps1`. The installer downloads the zip to
@@ -271,6 +289,9 @@ To check a zip by hand, compare `Get-FileHash .\aiscan-<version>.zip` with the
 hash in `aiscan-<version>.zip.sha256` from the same release.
 
 ## Usage
+
+The examples below use Windows PowerShell and `aiscan.ps1`. On macOS or
+Linux, use the `aiscan.sh` commands in [Quick start](#macos-and-linux).
 
 ```powershell
 # Everything (same as `all`). Kept under %USERPROFILE%\aiscan\scans.
@@ -392,6 +413,13 @@ recorded. Text without a Spanish entry stays in English. The text lives in
 `report\locales\en.json` and `report\locales\es.json`. Evidence files and
 the scan itself are not affected.
 
+On macOS or Linux, pass `--lang es` to `aiscan.sh`:
+
+```bash
+./aiscan.sh all --briefing --lang es
+python3 report/build-briefing.py --evidence-root ~/aiscan/scans/<folder> --out briefing-es.html --lang es
+```
+
 If a tool keeps its data somewhere non-standard, copy
 [paths.example.json](paths.example.json) to `paths.json` (gitignored) and edit
 it, or set `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`. Antigravity CLI has
@@ -460,6 +488,7 @@ One GitHub repository; tools are folders so each can be tested alone:
 
 ```
 core/                 # shared common.py, paths.py, discover.py
+  platform_paths.py   # home and app data locations on Windows, macOS, Linux
 components/
   claude/             # collector + tests + fixtures + README
   cowork/             # Claude desktop app Cowork sessions (counts, not contents)
@@ -483,11 +512,13 @@ samples/              # synthetic demo evidence and the report v2 draft
 tools/mcp-visibility/ # cross-tool MCP inventory utility
 tools/github-access/  # opt-in GitHub App and SAML credential inventory
 scripts/
-  test-component.ps1  # run one component's tests, or all
+  test-component.ps1  # run one component's tests, or all (Windows)
+  test-component.sh   # run one component's tests, or all (macOS, Linux)
   build-draft-report.ps1  # rebuild the HTML from existing evidence
   get-aiscan.ps1      # release installer (published with each release)
   build-release-zip.sh    # used by the release workflow
-aiscan.ps1            # orchestrator (one tool or all)
+aiscan.ps1            # Windows orchestrator (one tool or all)
+aiscan.sh             # macOS and Linux orchestrator (one tool or all)
 SCHEMA.md             # evidence contract (all collectors)
 ```
 
@@ -508,8 +539,20 @@ SCHEMA.md             # evidence contract (all collectors)
 .\aiscan.ps1 claude
 ```
 
+On macOS or Linux, use the Bash test runner:
+
+```bash
+bash scripts/test-component.sh claude
+bash scripts/test-component.sh all
+./aiscan.sh claude
+```
+
 CI runs a matrix job per component on `windows-latest` so a regression in
-one collector fails only that cell. Pushing a `v*` tag (or running the
+one collector fails only that cell. A separate `posix` job runs
+`bash scripts/test-component.sh all` on `macos-latest` and
+`ubuntu-latest`. Other Windows jobs cover Python 3.14 zstd tests, the
+`mcp-visibility` and `github-access` tools, and a sensitive-string scrub
+gate. Pushing a `v*` tag (or running the
 release workflow by hand) builds `aiscan-<version>.zip`, its `.sha256`, and
 `get-aiscan.ps1`, and attaches them to the GitHub release.
 
