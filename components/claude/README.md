@@ -37,7 +37,7 @@ The start mode is read from `permissions.defaultMode` (legacy top-level `default
 |---|---|---|
 | `claude.permission.bypass_mode` | critical | `bypassPermissions` in user settings |
 | `claude.permission.auto_mode` | medium | `auto` in user settings |
-| `claude.permission.auto_mode_default` | medium | No mode set; Claude Code 2.1.283+ starts in `auto` (older versions: Pro/Max/Team plans) |
+| `claude.permission.auto_mode_default` | medium | No mode set; Claude Code 2.1.284+ starts in `auto` on every plan and provider (2.1.283: only third-party providers or telemetry off; older versions may not) |
 | `claude.permission.accept_edits_mode` | low | `acceptEdits` auto-accepts file edits |
 | `claude.permission.mode_not_applied` | low | `auto`/`bypassPermissions` set in project or `settings.local.json` (ignored by Claude Code 2.1.257+), or disabled via `disableAutoMode` / `disableBypassPermissionsMode` |
 

@@ -49,6 +49,12 @@ def _real_layout(root: Path) -> None:
 
 
 class TestGrokBotCollect(unittest.TestCase):
+    def test_newer_build_names_are_known(self):
+        for name in ("hybrid-tls-key-exchange.json", "sand-update-apply-marker.json", "spotlight-settings.json"):
+            self.assertIn(name, gb.KNOWN_FILES)
+        self.assertIn("link-favicon-cache", gb.KNOWN_DIRS)
+        self.assertIn("gateway-descriptor.json", gb.KNOWN_FILES)
+
     def test_missing_root_is_not_detected(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = gb.collect(Path(tmp) / "Grok Bot")

@@ -25,8 +25,13 @@ Also inventories permission profiles in `config.toml` and `*.config.toml`, saved
 are evaluated only for projects trusted by the user config. `--repo-roots` accepts
 repository roots or parent folders to inspect. Managed `requirements.toml` and
 legacy `managed_config.toml` are checked in the platform's Codex admin directory.
-Desktop `.codex-global-state.json` contributes only permission modes and counts;
-thread identifiers, account data, and workspace paths are excluded.
+Desktop state comes from `.codex-global-state.json` and, on newer builds,
+`.codex-global-state.sqlite` (opened read-only; only the allowlisted permission
+keys are selected from the global and `electron-owner-atoms:*` scopes, which
+overlay the JSON file; full access wins if owner scopes disagree). Only
+permission modes and counts are kept, and `desktop_state_source` reports
+`sqlite`, `json` or `none`; thread identifiers, account data, prompt drafts and
+workspace paths are excluded.
 Signed-in email, plan, and organization are collected by the separate
 `accounts` collector, which decodes the `id_token` payload and does not store
 the token. The organization comes from `organization_name` or `org_name`, or

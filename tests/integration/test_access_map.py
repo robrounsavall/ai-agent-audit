@@ -423,6 +423,39 @@ class AccessMapFixtureTests(unittest.TestCase):
         self.assertEqual(cells["shell"]["value"], "unknown")
         self.assertEqual(cells["approval"]["value"], "unknown")
 
+    def test_cowork_bypass_opt_in_is_partial_approval(self) -> None:
+        grid = build_access_map(
+            {
+                "cowork": {
+                    "collector": "cowork",
+                    "platform_detected": True,
+                    "summary": {"bypass_permissions_accounts": 1, "allow_all_browser_actions": True},
+                    "findings": [{"id": "cowork.permissions.bypass_opted_in", "category": "Shell Execution"}],
+                    "rules": [],
+                }
+            }
+        )
+        cell = grid["cells"]["cowork"]["approval"]
+        self.assertEqual(cell["value"], "partial")
+        self.assertIn("bypass permissions is opted in", cell["reason"])
+        self.assertIn("browser actions run without asking", cell["reason"])
+
+    def test_copilot_cli_allow_rules_make_vscode_approval_partial(self) -> None:
+        grid = build_access_map(
+            {
+                "vscode": {
+                    "collector": "vscode",
+                    "platform_detected": True,
+                    "summary": {"copilot_cli_present": True, "copilot_cli_allow_rules": 2},
+                    "findings": [],
+                    "rules": [],
+                }
+            }
+        )
+        cell = grid["cells"]["vscode"]["approval"]
+        self.assertEqual(cell["value"], "partial")
+        self.assertIn("2 Copilot CLI allow rules", cell["reason"])
+
     def test_legacy_copilot_envelope_fills_vscode_row(self) -> None:
         grid = build_access_map(
             {
@@ -445,6 +478,24 @@ class AccessMapFixtureTests(unittest.TestCase):
         self.assertEqual(cells["remote"]["value"], "partial")
         self.assertEqual(cells["shell"]["value"], "unknown")
         self.assertEqual(cells["approval"]["value"], "unknown")
+
+    def test_vscode_mcp_scopes(self) -> None:
+        for summary, finding, total in (
+            ({"user_mcp_servers": 1}, "vscode.user_mcp.non_local_server", 1),
+            ({"copilot_cli_mcp_servers": 2}, "vscode.copilot_cli.mcp.non_local_server", 2),
+            ({"workspace_mcp_servers": 3, "user_mcp_servers": 1, "copilot_cli_mcp_servers": 2},
+             "vscode.mcp.non_local_server", 6),
+        ):
+            with self.subTest(summary=summary):
+                grid = build_access_map({"vscode": {
+                    "collector": "vscode", "platform_detected": True, "summary": summary,
+                    "findings": [{"id": finding, "severity": "medium"}], "rules": [],
+                }})
+                cell = grid["cells"]["vscode"]["network"]
+                self.assertEqual(cell["mcp_count"], total)
+                self.assertEqual(cell["value"], "yes")
+                self.assertIn("non-local", cell["reason"])
+                self.assertNotIn("workspace", cell["reason"])
 
     def test_vscode_surface_signals(self) -> None:
         grid = build_access_map(

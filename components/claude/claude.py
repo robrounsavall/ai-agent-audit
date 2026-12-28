@@ -53,14 +53,16 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 COLLECTOR = "claude"
 
 WILDCARD_BASH_RE = re.compile(r"^Bash\([^)]*\*[^)]*\)$", re.I)
 CURL_WGET_RE = re.compile(r"^Bash\((curl|wget)\s*[:*]", re.I)
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+")
-AUTO_DEFAULT_MIN_VERSION = (2, 1, 283)
+# 2.1.283 started in auto mode only for third-party providers or telemetry off;
+# 2.1.284 made it the default on every plan and provider.
+AUTO_DEFAULT_MIN_VERSION = (2, 1, 284)
 MODE_ALIASES = {
     "manual": "default",
     "default": "default",
@@ -889,13 +891,14 @@ def collect(
     if user_in_scope and code_home and not user_mode and not auto_disabled:
         sample = (
             "permissions.defaultMode=unset; implicit default=auto "
-            f"(Claude Code 2.1.283+); version={version or 'unknown'}"
+            f"(Claude Code 2.1.284+ on every plan and provider); version={version or 'unknown'}"
         )
         old_version = bool(version) and _version_tuple(version) < AUTO_DEFAULT_MIN_VERSION
         if old_version:
             title = (
                 "No Claude permission mode is set, so interactive sessions may start in auto mode "
-                "(default on Pro/Max/Team plans before 2.1.283)"
+                "(2.1.284+ on every plan and provider; 2.1.283 only with a "
+                "third-party provider or telemetry off)"
             )
         else:
             title = (

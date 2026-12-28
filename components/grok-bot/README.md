@@ -14,7 +14,9 @@ Cursor's desktop and mobile assistant. It is not [Grok Build](../grok/README.md)
 | Deps | stdlib only |
 
 No file under that directory is opened. `sand-secrets.json`,
-`box-secrets-push-state.v1.json`, `gateway-descriptor.json`, `desktop-status.json`,
+`box-secrets-push-state.v1.json`, `gateway-descriptor.json` (older builds),
+`hybrid-tls-key-exchange.json`, `sand-update-apply-marker.json`,
+`spotlight-settings.json`, `link-favicon-cache`, `desktop-status.json`,
 `Preferences`, `Local Storage`, `Session Storage`, `Network`, and
 `sand-client-persistence` contribute presence, size, or mtime only.
 

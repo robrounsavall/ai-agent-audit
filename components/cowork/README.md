@@ -8,7 +8,12 @@ state (`design` window file, IndexedDB, Local Storage) — existence and newest
 mtime date only, since those stores persist draft composer state and attachment
 metadata locally. The `design` window file doubles as a Claude Design usage
 signal (`cowork.design.in_use`): it exists only once the Design window has been
-opened, and its mtime is the last open. Structure and counts only; session and
+opened, and its mtime is the last open. From `claude_desktop_config.json` it reads
+only the `preferences` permission keys (bypass-permissions opt-ins, browser-action
+and tool toggles, trusted-folder and workspace counts, scheduled-task toggles) and
+counts `scheduledTasks` entries in `claude-code-sessions/*/*/scheduled-tasks.json`;
+booleans and counts only, never paths, ids or task text. `local_<uuid>.json`
+metadata files beside session folders are counted, not parsed. Structure and counts only; session and
 webview content is never read.
 
 | | |

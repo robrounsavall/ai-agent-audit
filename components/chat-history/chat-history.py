@@ -40,7 +40,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # Kept beside raw/chat-history, not inside it: pii-scan and secrets-scan walk
 # that folder, and a list of the values found there would be scanned again.
@@ -155,7 +155,7 @@ def read_text_lines(path: Path, problems: list | None = None) -> list[str] | Non
 
 
 def parse_iso(s):
-    if not s:
+    if not s or not isinstance(s, str):
         return None
     try:
         s = s.replace("Z", "+00:00")
@@ -1148,6 +1148,101 @@ def cursor_composer_workspace(composer):
         return parts[-1] if parts else ""
 
 
+def _json_cell(raw):
+    """Parse a sqlite cell as JSON; non-text cells (INTEGER/REAL/NULL) and bad bytes yield None."""
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8")
+        except UnicodeError:
+            return None
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _composer_id(value):
+    """Composer id as str; legacy numeric ids (not bool) are converted, anything else is unusable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    return value if isinstance(value, str) and value else None
+
+
+def _cursor_composer_list(cur):
+    """Return [(composer_id, workspace)] merged from the composerHeaders table and the legacy key.
+
+    Only composers with usable (JSON object) headers count from the table; the legacy
+    ItemTable list is always consulted and de-duplicated by composer id.
+    """
+    found = []
+    seen = set()
+    has_table = cur.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='composerHeaders'"
+    ).fetchone()
+    if has_table:
+        try:
+            rows = cur.execute("SELECT composerId, value FROM composerHeaders").fetchall()
+        except sqlite3.Error:
+            rows = []
+        for cid, raw in rows:
+            if not isinstance(cid, str) or not cid:
+                continue
+            value = _json_cell(raw)
+            if not isinstance(value, dict):
+                continue
+            seen.add(cid)
+            found.append((cid, cursor_composer_workspace(value)))
+    try:
+        row = cur.execute("SELECT value FROM ItemTable WHERE key='composer.composerHeaders'").fetchone()
+    except sqlite3.Error:
+        return found
+    header = _json_cell(row[0]) if row else None
+    composers = header.get("allComposers", []) if isinstance(header, dict) else []
+    if not isinstance(composers, list):
+        return found
+    for composer in composers:
+        if not isinstance(composer, dict):
+            continue
+        cid = _composer_id(composer.get("composerId"))
+        if cid is not None and cid not in seen:
+            seen.add(cid)
+            found.append((cid, cursor_composer_workspace(composer)))
+    return found
+
+
+def _cursor_bubble_ids(cur, cid, composer_data):
+    """Bubble ids from fullConversationHeadersOnly, else from composerConvHeaders pages."""
+    ids = []
+    seen = set()
+
+    def take(headers):
+        if not isinstance(headers, list):
+            return
+        for h in headers:
+            bid = h.get("bubbleId") if isinstance(h, dict) else None
+            if isinstance(bid, str) and bid:
+                if bid not in seen:
+                    seen.add(bid)
+                    ids.append(bid)
+
+    if isinstance(composer_data, dict):
+        take(composer_data.get("fullConversationHeadersOnly"))
+    if ids:
+        return ids
+    like = cid.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = cur.execute(
+        "SELECT value FROM cursorDiskKV WHERE key LIKE ? ESCAPE '\\' ORDER BY key",
+        (f"composerConvHeaders:{like}:%",),
+    ).fetchall()
+    for (raw,) in rows:
+        take(_json_cell(raw))
+    return ids
+
+
 def collect_cursor_composer(buckets, db):
     if not db.exists():
         return
@@ -1158,43 +1253,13 @@ def collect_cursor_composer(buckets, db):
         return
     cur = con.cursor()
     try:
-        cur.execute("SELECT value FROM ItemTable WHERE key='composer.composerHeaders'")
-        row = cur.fetchone()
-        if not row or row[0] is None:
-            return
-        try:
-            header = json.loads(row[0])
-        except (json.JSONDecodeError, ValueError, RecursionError):
-            return
-        composers = header.get("allComposers", []) if isinstance(header, dict) else []
-        if not isinstance(composers, list):
-            return
-        for composer in composers:
-            if not isinstance(composer, dict):
-                continue
-            cid = str(composer.get("composerId") or "")
-            workspace = cursor_composer_workspace(composer)
+        for cid, workspace in _cursor_composer_list(cur):
             cur.execute("SELECT value FROM cursorDiskKV WHERE key=?", (f"composerData:{cid}",))
             cd_row = cur.fetchone()
-            if not cd_row or cd_row[0] is None:
-                continue
-            try:
-                composer_data = json.loads(cd_row[0])
-            except (json.JSONDecodeError, ValueError, RecursionError):
-                continue
-            headers = (
-                composer_data.get("fullConversationHeadersOnly", [])
-                if isinstance(composer_data, dict)
-                else []
-            )
-            if not isinstance(headers, list):
-                continue
-            for h in headers:
-                if not isinstance(h, dict):
-                    continue
-                bid = h.get("bubbleId")
-                if not bid:
-                    continue
+            composer_data = None
+            if cd_row:
+                composer_data = _json_cell(cd_row[0])
+            for bid in _cursor_bubble_ids(cur, cid, composer_data):
                 try:
                     cur.execute(
                         "SELECT value FROM cursorDiskKV WHERE key=?",
@@ -1204,12 +1269,7 @@ def collect_cursor_composer(buckets, db):
                     print(f"  Warning: cursor composer bubble read failed: {e}", file=sys.stderr)
                     continue
                 brow = cur.fetchone()
-                if not brow or brow[0] is None:
-                    continue
-                try:
-                    bubble = json.loads(brow[0])
-                except (json.JSONDecodeError, ValueError, RecursionError):
-                    continue
+                bubble = _json_cell(brow[0]) if brow else None
                 if not isinstance(bubble, dict):
                     continue
                 text = str(bubble.get("text") or "").strip()

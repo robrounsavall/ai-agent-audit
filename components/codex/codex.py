@@ -44,7 +44,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 COLLECTOR = "codex"
 

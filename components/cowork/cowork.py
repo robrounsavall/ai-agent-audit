@@ -15,6 +15,9 @@ a full workspace on disk:
     cowork-file-preview/office-cache/*.pdf   rendered previews of Office docs
                                       (older installs; newer builds unpack
                                       Office files into per-session outputs/)
+    claude-code-sessions/<account>/<org>/scheduled-tasks.json   task count only
+    claude_desktop_config.json        "preferences" permission settings (booleans
+                                      and counts only; paths and ids never copied)
     bridge-state.json                 local -> remote cloud session mapping
 
 The same %APPDATA%\\Claude root also holds the claude.ai desktop webview state
@@ -45,7 +48,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 COLLECTOR = "cowork"
 
@@ -209,8 +212,131 @@ def scan_metadata(root: Path) -> int:
     return sum(1 for _ in meta_root.rglob("local_*.json"))
 
 
-def build_findings(session_info: dict, office: dict, bridge: dict, webview: dict) -> list[dict]:
+def _is_true(value) -> bool:
+    return value is True
+
+
+def _list_len(value) -> int:
+    return len(value) if isinstance(value, list) else 0
+
+
+COWORK_PREF_KEYS = (
+    "allowAllBrowserActions",
+    "bypassPermissionsOptInByAccount",
+    "localAgentModeTrustedFolders",
+    "dispatchTrustedCodeWorkspaces",
+    "remoteChatFolderGrants",
+    "coworkScheduledTasksEnabled",
+    "ccdScheduledTasksEnabled",
+    "coworkWebSearchEnabled",
+    "coworkBrowserToolsEnabled",
+)
+
+
+def has_scheduled_tasks_file(root: Path) -> bool:
+    base = root / "claude-code-sessions"
+    return base.is_dir() and any(p.is_file() for p in base.glob("*/*/scheduled-tasks.json"))
+
+
+def scan_preferences(root: Path) -> dict:
+    """Cowork permission settings from claude_desktop_config.json. Counts and booleans only."""
+    data = load_json(root / "claude_desktop_config.json")
+    prefs = data.get("preferences") if isinstance(data, dict) else None
+    prefs = prefs if isinstance(prefs, dict) else {}
+    bypass = prefs.get("bypassPermissionsOptInByAccount")
+    grants = prefs.get("remoteChatFolderGrants")
+    grant_folders = 0
+    if isinstance(grants, dict):
+        for grant in grants.values():
+            if isinstance(grant, dict):
+                grant_folders += _list_len(grant.get("folders"))
+    return {
+        "prefs_present": bool(prefs),
+        "cowork_keys_present": any(k in prefs for k in COWORK_PREF_KEYS),
+        "allow_all_browser_actions": _is_true(prefs.get("allowAllBrowserActions")),
+        "bypass_permissions_accounts": (
+            sum(1 for v in bypass.values() if v is True) if isinstance(bypass, dict) else 0
+        ),
+        "trusted_folders": _list_len(prefs.get("localAgentModeTrustedFolders")),
+        "dispatch_trusted_workspaces": _list_len(prefs.get("dispatchTrustedCodeWorkspaces")),
+        "remote_chat_folder_grants": grant_folders,
+        "cowork_scheduled_tasks_enabled": _is_true(prefs.get("coworkScheduledTasksEnabled")),
+        "ccd_scheduled_tasks_enabled": _is_true(prefs.get("ccdScheduledTasksEnabled")),
+        "web_search_enabled": _is_true(prefs.get("coworkWebSearchEnabled")),
+        "browser_tools_enabled": _is_true(prefs.get("coworkBrowserToolsEnabled")),
+    }
+
+
+def scan_scheduled_tasks(root: Path) -> int:
+    """Number of scheduled tasks across <account>/<org>/scheduled-tasks.json. Entries are counted only."""
+    base = root / "claude-code-sessions"
+    if not base.is_dir():
+        return 0
+    total = 0
+    for path in base.glob("*/*/scheduled-tasks.json"):
+        data = load_json(path)
+        if isinstance(data, dict):
+            total += _list_len(data.get("scheduledTasks"))
+    return total
+
+
+def scan_session_meta_files(agent_sessions_root: Path) -> int:
+    """local_<uuid>.json files that sit beside session folders. Counted, never parsed."""
+    if not agent_sessions_root.is_dir():
+        return 0
+    return sum(1 for p in agent_sessions_root.glob("*/*/local_*.json") if p.is_file())
+
+
+def build_posture_findings(p: dict) -> list[dict]:
+    out: list[dict] = []
+    if p.get("bypass_permissions_accounts", 0) > 0:
+        n = p["bypass_permissions_accounts"]
+        out.append(make_finding(
+            "cowork.permissions.bypass_opted_in", "high", "Shell Execution",
+            "Cowork bypass permissions is opted in",
+            evidence_count=n, sample_redacted=f"accounts_opted_in={n}",
+        ))
+    if p.get("allow_all_browser_actions"):
+        out.append(make_finding(
+            "cowork.browser.allow_all_actions", "medium", "Shell Execution",
+            "Cowork is set to allow all browser actions without asking",
+            evidence_count=1, sample_redacted="allowAllBrowserActions=true",
+        ))
+    folders = (
+        p.get("trusted_folders", 0)
+        + p.get("dispatch_trusted_workspaces", 0)
+        + p.get("remote_chat_folder_grants", 0)
+    )
+    if folders > 0:
+        out.append(make_finding(
+            "cowork.folders.trusted_grants", "low", "Data Access",
+            "Cowork has trusted folders or workspaces granted",
+            evidence_count=folders,
+            sample_redacted=(
+                f"trusted_folders={p.get('trusted_folders', 0)}; "
+                f"dispatch_workspaces={p.get('dispatch_trusted_workspaces', 0)}; "
+                f"remote_chat_folders={p.get('remote_chat_folder_grants', 0)}"
+            ),
+        ))
+    tasks = p.get("scheduled_tasks", 0)
+    if tasks > 0 and (p.get("cowork_scheduled_tasks_enabled") or p.get("ccd_scheduled_tasks_enabled")):
+        out.append(make_finding(
+            "cowork.scheduled_tasks.enabled", "low", "General Tooling",
+            f"Cowork scheduled tasks are enabled with {tasks} task(s)",
+            evidence_count=tasks,
+            sample_redacted=(
+                f"tasks={tasks}; cowork_enabled={bool(p.get('cowork_scheduled_tasks_enabled'))}; "
+                f"code_enabled={bool(p.get('ccd_scheduled_tasks_enabled'))}"
+            ),
+        ))
+    return out
+
+
+def build_findings(
+    session_info: dict, office: dict, bridge: dict, webview: dict, posture: dict | None = None
+) -> list[dict]:
     findings: list[dict] = []
+    findings.extend(build_posture_findings(posture or {}))
 
     if webview["design_used"]:
         findings.append(
@@ -328,12 +454,19 @@ def collect(root: Path) -> dict:
         root / "claude-code-sessions",
         root / "cowork-file-preview" / "office-cache",
         root / "bridge-state.json",
+        root / "claude_desktop_config.json",
         *(root / rel for rel in WEBVIEW_MARKERS),
     ]
     scope_hash = compute_scope_hash(str(p) for p in scanned)
 
     webview = scan_webview_state(root)
-    platform_detected = agent_sessions_root.exists() or webview["webview_state_present"]
+    prefs = scan_preferences(root)
+    scheduled_tasks = scan_scheduled_tasks(root)
+    # A config-only install (Cowork preference keys or scheduled-tasks.json) still has posture to report.
+    config_detected = prefs["cowork_keys_present"] or has_scheduled_tasks_file(root)
+    platform_detected = (
+        agent_sessions_root.exists() or webview["webview_state_present"] or config_detected
+    )
     envelope = make_envelope(
         COLLECTOR,
         __version__,
@@ -350,7 +483,8 @@ def collect(root: Path) -> dict:
     bridge = scan_bridge_state(root)
     metadata_files = scan_metadata(root)
 
-    findings = build_findings(session_info, office, bridge, webview)
+    posture ={**prefs, "scheduled_tasks": scheduled_tasks}
+    findings = build_findings(session_info, office, bridge, webview, posture)
 
     envelope["findings"] = findings
     envelope["summary"] = {
@@ -360,6 +494,8 @@ def collect(root: Path) -> dict:
         **webview,
         **scan_org_dirs(agent_sessions_root),
         "metadata_files": metadata_files,
+        "session_meta_files": scan_session_meta_files(agent_sessions_root),
+        **posture,
         "findings": len(findings),
     }
     return envelope

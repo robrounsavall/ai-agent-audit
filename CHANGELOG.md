@@ -9,6 +9,39 @@ each collector's `__version__` and appear in the evidence envelopes.
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Copilot CLI coverage in the `vscode` collector: reads
+  `~/.copilot` (or `COPILOT_HOME`) `settings.json`, the older
+  `config.json` layout, and `mcp-config.json` (comments and trailing
+  commas allowed), plus repo `.github/copilot/settings.json` and
+  `settings.local.json`. Records trusted folder and URL rule counts,
+  allow/ask/deny rules, MCP servers, and session and log counts.
+  Session files are counted, never opened.
+- VS Code user-level MCP servers from `%APPDATA%\Code\User\mcp.json`.
+- Cowork permission settings from the `preferences` block of
+  `claude_desktop_config.json` (bypass permissions opt-in, allow all
+  browser actions, trusted folder counts, scheduled tasks), with
+  scheduled task counts from `scheduled-tasks.json`. Counts and
+  booleans only. The access map shows Cowork approval as partial when
+  bypass or allow all browser actions is on.
+
+### Changed
+
+- Cursor chat history reads the new `composerHeaders` table in
+  `state.vscdb` and the paged `composerConvHeaders:<id>:<page>` rows.
+  Newer Cursor builds dropped the `composer.composerHeaders` key, so
+  composer chats were missed. The old layout still works.
+- Codex desktop permission mode is read from
+  `.codex-global-state.sqlite` (the desktop app moved its state there)
+  before the older `.codex-global-state.json`. Only the permission
+  keys are queried. The summary adds `desktop_state_source`.
+- Claude Code's implicit auto mode default now starts at 2.1.284 (every
+  plan and provider). 2.1.283 did this only for third-party providers
+  or with telemetry off.
+- Grok Bot presence check knows the newer top-level file and folder
+  names. Names are still stat-only.
+
 ## [0.3.1] - 2026-11-12
 
 ### Added

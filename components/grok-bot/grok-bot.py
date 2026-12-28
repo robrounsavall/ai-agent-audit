@@ -36,7 +36,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 COLLECTOR = "grok-bot"
 
@@ -47,15 +47,18 @@ KNOWN_FILES = (
     "desktop-status.json",
     "DIPS",
     "DIPS-wal",
-    "gateway-descriptor.json",
+    "gateway-descriptor.json",  # older builds only
+    "hybrid-tls-key-exchange.json",
     "Local State",
     "lockfile",
     "notification-permission-sent.json",
+    "sand-update-apply-marker.json",
     "Preferences",
     "sand-secrets.json",
     "sand-statsig-bootstrap.json",
     "SharedStorage",
     "SharedStorage-wal",
+    "spotlight-settings.json",
     "window-state.json",
 )
 KNOWN_DIRS = (
@@ -68,6 +71,7 @@ KNOWN_DIRS = (
     "DawnWebGPUCache",
     "dune-reliability",
     "GPUCache",
+    "link-favicon-cache",
     "link-preview-cache",
     "Local Storage",
     "Network",

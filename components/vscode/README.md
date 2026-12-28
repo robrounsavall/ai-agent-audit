@@ -31,8 +31,28 @@ VS Code is audited as a surface hosting AI harnesses, not as a single tool:
   counts per provider, chat count, deleted sessions and the newest activity
   date. Trusted folder paths, shell paths, titles and free-text instructions
   are counted, never copied.
-- `last_activity`: newest of chat-session file dates and agent-host session
-  times. The briefing uses it for "Last used". A settings.json edit does not
+- User MCP servers from `User/mcp.json` use the workspace parser with user
+  scope and the finding `vscode.user_mcp.non_local_server`. Server names are
+  hashed. Rules record transport and local or remote
+  risk without retaining commands or URLs.
+- Copilot CLI is detected by a config file, session folder or log file in `COPILOT_HOME`
+  or `%USERPROFILE%\.copilot`. The collector reads JSONC from `config.json`
+  and `settings.json`. User settings override legacy values per key. The
+  `copilot_cli_*` summary counts trusted folders, allowed and denied URLs,
+  and allow, ask and deny rules. Disabled bypass mode and disabled
+  sandboxing appear only as summary flags and produce no findings. Permission
+  rules retain the decision, classification and risk.
+- CLI `mcp-config.json` uses the same MCP inventory. Under each repo root and
+  its direct children,
+  `.github/copilot/settings.json` and `.github/copilot/settings.local.json`
+  contribute to total file and rule counts (`copilot_cli_repo_settings_files`
+  and `copilot_cli_repo_rules`).
+- CLI activity uses the number and newest modification date of directories
+  in `session-state/` and the number of `logs/*.log` files. Session and log
+  contents are never opened.
+- `last_activity` uses the latest date across chat sessions, agent-host
+  sessions and CLI session directories. The briefing uses it for "Last used".
+  A settings.json edit does not
   count as use.
 - Workspace-scoped `.vscode/settings.json` and `.vscode/mcp.json` under
   `--repo-roots` (hashed repo identity; non-localhost MCP servers flagged).
@@ -47,6 +67,11 @@ SKU and plan values are a fixed vocabulary (`free`, `individual`,
 An organization login is reported as `business` and the login string is not
 copied. A settings file that cannot be parsed is `vscode.config.parse_error`
 and is not treated as an empty config.
+
+CLI findings include `vscode.copilot_cli.allowed_urls_wildcard` (medium for
+all-host patterns such as `*`, `*.*` or `https://*/*`), `vscode.copilot_cli.mcp.non_local_server`
+(medium), `vscode.copilot_cli.allow_rules` and `vscode.copilot_cli.parse_error`
+(low).
 
 Findings: `vscode.copilot.tools.auto_approve` (high),
 `vscode.copilot.permission_level_relaxed`, `vscode.mcp.non_local_server`,

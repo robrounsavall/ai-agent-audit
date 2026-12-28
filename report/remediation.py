@@ -512,6 +512,50 @@ _EXACT: dict[str, Guide] = {
         "risk": "A Cowork session is bridged to a remote environment, so its files exist off this machine too.",
         "steps": ["Confirm the remote environment is one you expect, and end sessions you are not using."],
     },
+    "cowork.permissions.bypass_opted_in": {
+        "risk": "An account in the Claude desktop app has opted in to bypass permissions, so Cowork and desktop Claude Code sessions can be started without permission prompts.",
+        "steps": ["Turn bypass permissions off in the Claude desktop app settings unless you need it, and prefer asking mode for new sessions."],
+    },
+    "cowork.browser.allow_all_actions": {
+        "risk": "Cowork can act in your browser (click, type, submit) without asking first.",
+        "steps": ["Turn off allow all browser actions in the Claude desktop app so browser steps ask first."],
+    },
+    "cowork.folders.trusted_grants": {
+        "risk": "Cowork has standing access to the folders and workspaces you trusted, without asking again per session.",
+        "steps": ["Review the trusted folders in the Claude desktop app and remove the ones Cowork no longer needs."],
+    },
+    "cowork.scheduled_tasks.enabled": {
+        "risk": "Scheduled tasks let Cowork or desktop Claude Code run on a timer without you starting them.",
+        "steps": ["Review the scheduled tasks in the Claude desktop app and delete the ones you no longer want to run."],
+    },
+    "vscode.user_mcp.parse_error": {
+        "risk": "The scan could miss MCP servers configured for your VS Code user account.",
+        "steps": ["Check file permissions and JSON syntax in User/mcp.json, then scan again."],
+    },
+    "vscode.copilot_cli.sandbox_disabled": {
+        "risk": "Copilot CLI commands can run without sandbox restrictions.",
+        "steps": ["Set sandbox.enabled to true in settings.json in your Copilot CLI home directory."],
+    },
+    "vscode.user_mcp.non_local_server": {
+        "risk": "VS Code can send tool requests to an external MCP server.",
+        "steps": ["Review servers in User/mcp.json and remove any remote servers you do not trust."],
+    },
+    "vscode.copilot_cli.mcp.non_local_server": {
+        "risk": "Copilot CLI can send tool requests to an external MCP server.",
+        "steps": ["Review mcpServers in ~/.copilot/mcp-config.json and remove any remote servers you do not trust."],
+    },
+    "vscode.copilot_cli.parse_error": {
+        "risk": "The scan could miss Copilot CLI settings in unreadable files.",
+        "steps": ["Check file permissions and JSON syntax in Copilot CLI configuration files, then scan again."],
+    },
+    "vscode.copilot_cli.allowed_urls_wildcard": {
+        "risk": "Copilot CLI is allowed to fetch any URL without asking.",
+        "steps": ["Limit allowedUrls in ~/.copilot/settings.json to the hosts you need, and remove the wildcard entry."],
+    },
+    "vscode.copilot_cli.allow_rules": {
+        "risk": "Copilot CLI has standing allow rules, so matching tools run without a prompt.",
+        "steps": ["Review permissions.allow in ~/.copilot/settings.json and move rules you do not need every time to ask."],
+    },
     "grok_bot.secrets.store_present": {
         "risk": "Grok Bot keeps a secrets store on disk. The scan noted the files and did not open them.",
         "steps": [

@@ -204,8 +204,204 @@ class TestHelpers(unittest.TestCase):
         texts = [entry["text"] for rows in buckets.values() for entry in rows]
         self.assertEqual(texts, ["kept line"])
 
+    def _new_style_db(self, tmp, headers_in_data):
+        import sqlite3
 
-_TS = "2026-10-15T12:00:00Z"
+        db = Path(tmp) / "state.vscdb"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE ItemTable (key TEXT, value TEXT)")
+        con.execute("CREATE TABLE cursorDiskKV (key TEXT, value TEXT)")
+        con.execute(
+            "CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT, "
+            "createdAt INTEGER, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER, "
+            "recency INTEGER, checkpointAt INTEGER, value TEXT, subagentTypeName TEXT)"
+        )
+        value = {
+            "composerId": "c1",
+            "workspaceIdentifier": {"id": "w", "uri": {"fsPath": "C:\\x\\cursor-projects\\demo"}},
+        }
+        con.execute(
+            "INSERT INTO composerHeaders (composerId, value) VALUES ('c1', ?)",
+            (json.dumps(value),),
+        )
+        data = {"fullConversationHeadersOnly": headers_in_data}
+        con.execute("INSERT INTO cursorDiskKV VALUES ('composerData:c1', ?)", (json.dumps(data),))
+        for bid, text, typ in (("b1", "first", 1), ("b2", "second", 2), ("b3", "third", 1)):
+            con.execute(
+                "INSERT INTO cursorDiskKV VALUES (?, ?)",
+                (
+                    f"bubbleId:c1:{bid}",
+                    json.dumps({"text": text, "createdAt": "2026-01-02T00:00:00Z", "type": typ}),
+                ),
+            )
+        con.commit()
+        return db, con
+
+    def test_composer_headers_table_with_conv_header_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(tmp, [])
+            pages = {
+                "composerConvHeaders:c1:000000": [{"bubbleId": "b1"}, {"bubbleId": "b2"}],
+                "composerConvHeaders:c1:000001": [{"bubbleId": "b2"}, {"bubbleId": "b3"}],
+            }
+            for key, rows in pages.items():
+                con.execute("INSERT INTO cursorDiskKV VALUES (?, ?)", (key, json.dumps(rows)))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        pairs = _pairs(buckets)
+        self.assertEqual(
+            sorted(pairs),
+            sorted([("user", "first"), ("assistant", "second"), ("user", "third")]),
+        )
+        workspaces = {entry["workspace"] for rows in buckets.values() for entry in rows}
+        self.assertEqual(workspaces, {"demo"})
+
+    def test_composer_headers_table_prefers_inline_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(tmp, [{"bubbleId": "b1"}, {"bubbleId": "b1"}])
+            con.execute(
+                "INSERT INTO cursorDiskKV VALUES ('composerConvHeaders:c1:000000', ?)",
+                (json.dumps([{"bubbleId": "b3"}]),),
+            )
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [("user", "first")])
+
+    def test_composer_empty_headers_without_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(tmp, [])
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [])
+
+    def test_composer_non_text_cells_do_not_raise(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "state.vscdb"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE ItemTable (key TEXT, value)")
+            con.execute("CREATE TABLE cursorDiskKV (key TEXT, value)")
+            con.execute(
+                "INSERT INTO ItemTable VALUES ('composer.composerHeaders', ?)",
+                (json.dumps({"allComposers": [{"composerId": "c1"}]}),),
+            )
+            con.execute("INSERT INTO cursorDiskKV VALUES ('composerData:c1', ?)", (json.dumps(
+                {"fullConversationHeadersOnly": [{"bubbleId": "i"}, {"bubbleId": "r"}, {"bubbleId": "x"},
+                                                 {"bubbleId": "b"}, {"bubbleId": "ok"}, {"bubbleId": "ok"}]}),))
+            con.execute("INSERT INTO cursorDiskKV VALUES ('bubbleId:c1:i', 42)")
+            con.execute("INSERT INTO cursorDiskKV VALUES ('bubbleId:c1:r', 3.5)")
+            con.execute("INSERT INTO cursorDiskKV VALUES ('bubbleId:c1:x', ?)", (b"\xff\xfe\x00",))
+            good = json.dumps({"text": "from bytes", "createdAt": "2026-01-02T00:00:00Z", "type": 1})
+            con.execute("INSERT INTO cursorDiskKV VALUES ('bubbleId:c1:b', ?)", (good.encode(),))
+            con.execute("INSERT INTO cursorDiskKV VALUES ('bubbleId:c1:ok', ?)", (json.dumps(
+                {"text": "plain text", "createdAt": "2026-01-02T00:00:01Z", "type": 2}),))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(sorted(_pairs(buckets)), [("assistant", "plain text"), ("user", "from bytes")])
+
+    def test_composer_headers_table_without_usable_rows_uses_legacy_key(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(tmp, [{"bubbleId": "b1"}])
+            con.execute("DELETE FROM composerHeaders")
+            con.execute("INSERT INTO composerHeaders (composerId, value) VALUES ('', 'not json')")
+            con.execute(
+                "INSERT INTO ItemTable VALUES ('composer.composerHeaders', ?)",
+                (json.dumps({"allComposers": ["junk", {"composerId": "c1"}]}),),
+            )
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [("user", "first")])
+
+    def _legacy_db(self, tmp, composers):
+        import sqlite3
+
+        db = Path(tmp) / "state.vscdb"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE ItemTable (key TEXT, value TEXT)")
+        con.execute("CREATE TABLE cursorDiskKV (key TEXT, value TEXT)")
+        con.execute("INSERT INTO ItemTable VALUES ('composer.composerHeaders', ?)",
+                    (json.dumps({"allComposers": composers}),))
+        return db, con
+
+    def test_corrupt_table_headers_do_not_suppress_legacy_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(tmp, [{"bubbleId": "b1"}])
+            con.execute("UPDATE composerHeaders SET value='{corrupt'")
+            con.execute("INSERT INTO ItemTable VALUES ('composer.composerHeaders', ?)",
+                        (json.dumps({"allComposers": [{"composerId": "c1"}]}),))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [("user", "first")])
+
+    def test_table_and_legacy_composers_are_deduplicated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(tmp, [{"bubbleId": "b1"}])
+            con.execute("INSERT INTO ItemTable VALUES ('composer.composerHeaders', ?)",
+                        (json.dumps({"allComposers": [{"composerId": "c1"}]}),))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [("user", "first")])
+
+    def test_parse_iso_rejects_non_strings(self):
+        for bad in (None, 5, 1.5, b"2026-01-02T00:00:00Z", [], {}, True):
+            self.assertIsNone(ch.parse_iso(bad))
+        self.assertIsNotNone(ch.parse_iso("2026-01-02T00:00:00Z"))
+
+    def test_malformed_bubble_next_to_valid_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(
+                tmp, [{"bubbleId": "b1"}, {"bubbleId": "b2"}, {"bubbleId": "b3"}])
+            con.execute("UPDATE cursorDiskKV SET value=? WHERE key='bubbleId:c1:b2'",
+                        (json.dumps({"text": "bad time", "createdAt": 12345, "type": 2}),))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(sorted(_pairs(buckets)), [("user", "first"), ("user", "third")])
+
+    def test_malformed_inline_bubble_ids_fall_back_to_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._new_style_db(
+                tmp, [{"bubbleId": 7}, {"bubbleId": ""}, {"bubbleId": None}, "junk", {}])
+            con.execute("INSERT INTO cursorDiskKV VALUES ('composerConvHeaders:c1:000000', ?)",
+                        (json.dumps([{"bubbleId": 3}, {"bubbleId": "b2"}, {"bubbleId": ""}]),))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [("assistant", "second")])
+
+    def test_legacy_numeric_composer_id_is_converted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, con = self._legacy_db(tmp, [{"composerId": 42}, {"composerId": True}])
+            con.execute("INSERT INTO cursorDiskKV VALUES ('composerData:42', ?)",
+                        (json.dumps({"fullConversationHeadersOnly": [{"bubbleId": "n"}]}),))
+            con.execute("INSERT INTO cursorDiskKV VALUES ('bubbleId:42:n', ?)", (json.dumps(
+                {"text": "numeric id", "createdAt": "2026-01-02T00:00:00Z", "type": 1}),))
+            con.commit()
+            con.close()
+            buckets = defaultdict(list)
+            ch.collect_cursor_composer(buckets, db)
+        self.assertEqual(_pairs(buckets), [("user", "numeric id")])
+
+
+_TS ="2026-10-15T12:00:00Z"
 
 
 def _jsonl(path: Path, records: list[dict]) -> None:

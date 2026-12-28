@@ -159,6 +159,17 @@ class TestCollectPermissionMode(unittest.TestCase):
         title = self.by_id(env)["claude.permission.auto_mode_default"]["title"]
         self.assertIn("may start", title)
 
+    def test_version_threshold_is_2_1_284(self):
+        for version, may in (("2.1.283", True), ("2.1.284", False)):
+            env = self.run_collect(version=version)
+            title = self.by_id(env)["claude.permission.auto_mode_default"]["title"]
+            self.assertEqual("may start" in title, may, version)
+        env = self.run_collect(version="2.1.283")
+        title = self.by_id(env)["claude.permission.auto_mode_default"]["title"]
+        self.assertIn("2.1.283 only with a third-party provider or telemetry off", title)
+        new = self.by_id(self.run_collect(version="2.1.284"))["claude.permission.auto_mode_default"]
+        self.assertIn("2.1.284+", new["sample_redacted"])
+
 
 class TestCollectDesktopMcp(unittest.TestCase):
     def test_missing_file(self):
