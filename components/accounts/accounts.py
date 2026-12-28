@@ -184,6 +184,8 @@ class Locations:
     extra_mcp: list[Path]
     repo_roots: list[Path]
     claude_desktop_config: Path
+    # Resolved config dir (XDG on Linux). None means <home>/.config.
+    config: Path | None = None
     antigravity_home: Path | None = None
 
 
@@ -1044,7 +1046,7 @@ def parse_hosts_users(text: str) -> list[tuple[str, str]]:
 
 
 def gh_rows(locs: Locations) -> list[dict[str, str]]:
-    fallback = locs.gh_hosts[0] if locs.gh_hosts else locs.roots.config / "gh" / "hosts.yml"
+    fallback = locs.gh_hosts[0] if locs.gh_hosts else (locs.config or locs.home / ".config") / "gh" / "hosts.yml"
     source = display_source(fallback, locs.home, locs.appdata)
     for path in locs.gh_hosts:
         text = read_text_limited(path, TEXT_LIMIT)
@@ -1405,6 +1407,7 @@ def locations_from_runtime(tp: paths.ToolPaths, repo_roots: list[Path], env: Map
         extra_mcp=[tp.shared_mcp],
         repo_roots=repo_roots,
         claude_desktop_config=appdata / "Claude" / "claude_desktop_config.json",
+        config=roots.config,
         antigravity_home=tp.antigravity_home,
     )
 

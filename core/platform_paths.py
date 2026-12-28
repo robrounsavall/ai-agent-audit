@@ -15,7 +15,22 @@ class PlatformPaths:
         env = os.environ if env is None else env
         self.platform = platform or env.get("AISCAN_PLATFORM") or sys.platform
         windows = self.platform == "win32"
-        profile = env.get("USERPROFILE") if windows else env.get("HOME")
+
+        def env_text(key: str) -> str | None:
+            # Blank or whitespace values count as unset, matching the older
+            # `os.environ.get(key, "").strip()` checks. Otherwise Path("")
+            # would resolve to the current directory.
+            value = env.get(key)
+            if value is None:
+                return None
+            value = value.strip()
+            return value or None
+
+        if windows:
+            # USERPROFILE first, then HOME (Git Bash / MSYS), then Path.home().
+            profile = env_text("USERPROFILE") or env_text("HOME")
+        else:
+            profile = env_text("HOME")
         if home is not None:
             profile = None
         else:
@@ -26,16 +41,15 @@ class PlatformPaths:
         self.windows_local = None
         self.legacy_local = None
         if windows:
-            self.appdata = Path(env.get("APPDATA", self.home / "AppData/Roaming"))
-            local = env.get("LOCALAPPDATA")
+            self.appdata = Path(env_text("APPDATA") or self.home / "AppData/Roaming")
+            local = env_text("LOCALAPPDATA")
             self.windows_local = Path(local) if local else None
-            if local and local.strip():
-                self.legacy_local = Path(local.strip())
+            self.legacy_local = self.windows_local
             self.data = self.windows_local or self.home / "AppData/Local"
-            system = Path(env.get("ProgramData", r"C:\ProgramData"))
+            system = Path(env_text("ProgramData") or r"C:\ProgramData")
             policy = system / "ClaudeCode"
             self.codex_policy = system / "OpenAI/Codex"
-            programs = Path(env.get("ProgramFiles", r"C:\Program Files"))
+            programs = Path(env_text("ProgramFiles") or r"C:\Program Files")
             self.cursor_installs = [("system", programs / "Cursor")]
             if self.windows_local:
                 self.cursor_installs.append(("user", self.windows_local / "Programs/cursor"))
@@ -47,8 +61,8 @@ class PlatformPaths:
                 ("user", self.home / "Applications/Cursor.app/Contents"),
             ]
         else:
-            config = Path(env.get("XDG_CONFIG_HOME") or "")
-            data = Path(env.get("XDG_DATA_HOME") or "")
+            config = Path(env_text("XDG_CONFIG_HOME") or "")
+            data = Path(env_text("XDG_DATA_HOME") or "")
             if config.is_absolute():
                 self.config = config
             self.appdata = self.config
@@ -57,11 +71,10 @@ class PlatformPaths:
             self.cursor_installs = [("system", Path("/usr/share/cursor"))]
         self.claude_policy = policy / "managed-settings.json"
         self.gemini_home = self.home / ".gemini"
-        override = env.get("AISCAN_SCANS_ROOT", "").strip()
-        scan_home = Path(profile.strip()) if windows and profile and profile.strip() else self.home
-        self.scans_root = Path(override) if override else scan_home / "aiscan/scans"
+        override = env_text("AISCAN_SCANS_ROOT")
+        self.scans_root = Path(override) if override else self.home / "aiscan/scans"
         base = self.data
         if windows:
-            xdg = env.get("XDG_DATA_HOME", "").strip()
+            xdg = env_text("XDG_DATA_HOME")
             base = self.legacy_local or Path(xdg or self.home / ".local/share")
         self.hub_root = base / "aiscan/hub"

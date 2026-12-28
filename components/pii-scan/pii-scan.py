@@ -760,19 +760,23 @@ def main() -> None:
     raw_root = resolve_raw_root(evidence_root, args.raw_root)
     raw_dir = raw_root / "pii-scan"
     tp = paths.resolve_from_args(args)
+    entities = [e.strip().upper() for e in args.entities.split(",") if e.strip()]
+    unknown = [e for e in entities if e not in DETECTORS]
+    if unknown:
+        parser.error(f"unknown entities: {unknown}; supported: {list(DETECTORS)}")
     if args.targets:
         targets = [Path(t).expanduser().resolve() for t in args.targets]
     else:
         targets = default_targets(raw_root, tp)
         if not targets:
-            parser.error(
-                "no default targets found (no chat-history export under the raw "
-                "root and no native chat locations detected); pass --target DIR"
+            # Nothing to scan is "not detected", not a usage error. Write the
+            # envelope so launchers can record the collector and continue.
+            envelope, _ = collect(
+                [], entities or list(DEFAULT_ENTITIES), raw_dir,
+                write_raw=False, antigravity_home=tp.antigravity_home,
             )
-    entities = [e.strip().upper() for e in args.entities.split(",") if e.strip()]
-    unknown = [e for e in entities if e not in DETECTORS]
-    if unknown:
-        parser.error(f"unknown entities: {unknown}; supported: {list(DETECTORS)}")
+            finish_collector(envelope, evidence_root, dry_run=args.dry_run)
+            raise SystemExit(2)
 
     envelope, hits = collect(
         targets, entities, raw_dir,

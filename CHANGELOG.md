@@ -83,8 +83,13 @@ each collector's `__version__` and appear in the evidence envelopes.
   names. Names are still stat-only.
 - macOS and Linux support for local scans, with a Bash launcher, optional
   HTML briefing and dated output under `~/aiscan/scans`.
-- Claude managed policy discovery, macOS Application Support paths and
-  Linux XDG defaults. Added Bash test runs on macOS and Ubuntu.
+- Claude managed policy discovery on macOS and Linux, macOS Application
+  Support paths and Linux XDG defaults. Added Bash test runs on macOS and
+  Ubuntu. Windows does not read the Claude managed policy file.
+- `aiscan.sh` runs the same local collectors as `aiscan.ps1`, including
+  Antigravity, continues after a collector fails, and writes the agent
+  summary, scan diff and `briefing/briefing.html`. `--agent-mode` masks
+  secret values in the briefing and keeps local paths off the terminal.
 
 ## [0.3.1] - 2026-11-12
 

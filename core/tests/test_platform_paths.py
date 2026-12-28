@@ -82,8 +82,10 @@ class PlatformPathTests(unittest.TestCase):
         subprocess.run(["bash", str(repo / "aiscan.sh"), "cowork", "--out-dir", str(root),
                         "--briefing"], cwd=self.home, env=env, check=True, capture_output=True)
         scan = root / (root / "latest.txt").read_text().strip()
-        self.assertTrue((scan / "briefing.html").is_file())
-        self.assertEqual([p.name for p in (scan / "evidence").glob("*.json")], ["cowork.json"])
+        self.assertTrue((scan / "briefing" / "briefing.html").is_file())
+        names = sorted(p.name for p in (scan / "evidence").glob("*.json"))
+        self.assertIn("cowork.json", names)
+        self.assertIn("agent-summary.json", names)
 
     def test_mac_collectors(self):
         home = self.home
@@ -102,9 +104,13 @@ class PlatformPathTests(unittest.TestCase):
         self.assertEqual(tp.vscode_global_storage, app / "Code/User/globalStorage")
         native = [home / name for name in (".claude/projects", ".codex/sessions",
                                            ".cursor/projects", ".grok/sessions")]
+        agy_native = [home / name for name in (
+            ".gemini/antigravity-cli/brain", ".gemini/antigravity-cli/log",
+            ".gemini/antigravity-cli/history.jsonl", ".gemini/antigravity-cli/cli.log",
+        )]
         for folder in native + [home / "repos"]:
             folder.mkdir(parents=True)
-        self.assertEqual(paths.native_chat_dirs(tp), native)
+        self.assertEqual(paths.native_chat_dirs(tp), native + agy_native)
         with patch.dict(os.environ, env, clear=True), patch.multiple(
             common, APPDATA=roots.appdata, USERPROFILE=roots.home
         ):
@@ -122,3 +128,61 @@ class PlatformPathTests(unittest.TestCase):
             self.assertEqual(loc.claude_desktop_config, desktop)
             self.assertEqual(loc.grok_bot_root, app / "Grok Bot")
             self.assertEqual(loc.copilot_dirs[0], tp.vscode_global_storage / "github.copilot")
+
+    def test_blank_windows_env_is_unset(self):
+        home = self.home
+        fallback = Path.home()
+        roots = PlatformPaths("win32", env={"USERPROFILE": "", "HOME": str(home)})
+        self.assertEqual(roots.home, home)
+        self.assertNotEqual(roots.home, Path("."))
+        roots = PlatformPaths("win32", env={"USERPROFILE": "   ", "HOME": ""})
+        self.assertEqual(roots.home, fallback)
+        roots = PlatformPaths("win32", env={
+            "USERPROFILE": str(home), "APPDATA": "  ", "LOCALAPPDATA": "",
+            "ProgramData": "", "ProgramFiles": "  ",
+        })
+        self.assertEqual(roots.appdata, home / "AppData/Roaming")
+        self.assertIsNone(roots.windows_local)
+        self.assertIsNone(roots.legacy_local)
+        self.assertEqual(roots.data, home / "AppData/Local")
+        self.assertEqual(roots.claude_policy, Path(r"C:\ProgramData") / "ClaudeCode/managed-settings.json")
+        self.assertEqual(roots.cursor_installs[0], ("system", Path(r"C:\Program Files") / "Cursor"))
+        self.assertEqual(roots.scans_root, home / "aiscan/scans")
+
+    def test_mac_antigravity_and_hub_paths(self):
+        home = self.home
+        roots = PlatformPaths("darwin", home, {"HOME": str(home)})
+        tp = self.tool_paths(roots)
+        gemini = home / ".gemini"
+        self.assertEqual(tp.antigravity_home, gemini / "antigravity-cli")
+        self.assertEqual(tp.antigravity_config_dir, gemini / "config")
+        self.assertEqual(tp.antigravity_brain, gemini / "antigravity-cli/brain")
+        self.assertEqual(roots.hub_root, home / "Library/Application Support/aiscan/hub")
+        self.assertEqual(roots.codex_policy, Path("/etc/codex"))
+        self.assertEqual(roots.cursor_installs[0][1], Path("/Applications/Cursor.app/Contents"))
+
+    @unittest.skipUnless(os.name == "posix", "Bash launcher")
+    def test_all_continues_after_a_collector_failure(self):
+        repo = Path(__file__).resolve().parents[2]
+        self.home.mkdir()
+        root = self.home / "scans"
+        env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.defpath,
+               "HOME": str(self.home), "AISCAN_PLATFORM": "darwin"}
+        broken = repo / "components" / "cowork" / "cowork.py"
+        original = broken.read_bytes()
+        try:
+            broken.write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
+            proc = subprocess.run(
+                ["bash", str(repo / "aiscan.sh"), "all", "--out-dir", str(root), "--briefing"],
+                cwd=self.home, env=env, capture_output=True, text=True,
+            )
+        finally:
+            broken.write_bytes(original)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        scan = root / (root / "latest.txt").read_text().strip()
+        self.assertTrue((scan / "evidence" / "accounts.json").is_file())
+        self.assertTrue((scan / "evidence" / "antigravity.json").is_file())
+        self.assertTrue((scan / "evidence" / "changes.json").is_file())
+        self.assertTrue((scan / "evidence" / "agent-summary.json").is_file())
+        self.assertTrue((scan / "briefing" / "briefing.html").is_file())
+        self.assertIn("cowork failed", proc.stderr)

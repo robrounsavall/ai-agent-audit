@@ -224,6 +224,7 @@ def discover_settings(
     scope_filter: str,
     claude_home: Path,
     repo_roots: list[Path],
+    managed_policy: Path | None = None,
 ) -> list[tuple[str, str, Path]]:
     """Return (scope, scope_label, path) for user, managed and project Claude settings.
 
@@ -248,7 +249,15 @@ def discover_settings(
     for name in ("settings.json", "settings.local.json"):
         add("user", "global", claude_home / name)
 
-    add("managed", "managed", PlatformPaths().claude_policy)
+    # Managed policy is a macOS/Linux addition. Windows keeps its previous
+    # scopes, so the policy file is only added off Windows unless a caller
+    # passes the path explicitly (tests do this with a synthetic file).
+    if managed_policy is None:
+        roots = PlatformPaths()
+        if roots.platform != "win32":
+            managed_policy = roots.claude_policy
+    if managed_policy is not None:
+        add("managed", "managed", managed_policy)
     if scope_matches(scope_filter, "project"):
         for repo in _repo_candidates(repo_roots):
             label = repo.name or "project"

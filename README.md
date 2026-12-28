@@ -27,7 +27,7 @@ gaps. See [docs/report-v2.md](docs/report-v2.md).
 
 ### macOS and Linux
 
-From a checkout of the v0.4 branch, use Bash and Python 3.11 or newer.
+From a checkout of this branch, use Bash and Python 3.11 or newer.
 No pip install is needed.
 
 ```bash
@@ -36,14 +36,15 @@ No pip install is needed.
 bash scripts/test-component.sh core
 ```
 
-The script runs the 12 local collectors or one named collector. Use
+The script runs the 13 local collectors, including Antigravity CLI, or one named collector. Use
 `./aiscan.sh --help` for names. Only an explicit
 `cloud-agents` command queries the network. To import a local export, use
 `./aiscan.sh telemetry --otel-file FILE` or `--splunk-export FILE`.
 Hub commands remain separate. Each run creates a
 dated folder under `~/aiscan/scans`. Set `AISCAN_SCANS_ROOT` to change
-that parent or use `--out-dir` for one run. Open `briefing.html` there
-if requested. Keep the whole folder private. It can contain credentials
+that parent or use `--out-dir` for one run. With `--briefing`, the HTML
+file is `briefing/briefing.html` inside the dated folder, and the script
+prints an `open` command for it on macOS. Keep the whole folder private. It can contain credentials
 and raw conversations.
 
 On macOS, Claude Desktop and Cowork use `~/Library/Application Support/Claude`.
@@ -125,7 +126,7 @@ can also collect share-safe scans from several machines. See
 
 [RUN-AISCAN.md](RUN-AISCAN.md) is a set of instructions for an AI coding
 agent. It tells the agent how to clone a fresh copy, run one offline scan
-on this Windows machine, and report only finding titles and counts.
+on this machine, and report only finding titles and counts.
 
 Hand that file to an agent such as Claude Code, Codex, or Cursor, and ask
 it to follow the file. The agent should follow only that file, not other

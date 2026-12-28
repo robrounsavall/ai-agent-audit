@@ -29,7 +29,7 @@ def resolve(cli=None, config=None):
 class TestAntigravityPaths(unittest.TestCase):
     def test_defaults_under_the_user_profile(self):
         tp = resolve()
-        gemini = paths.USERPROFILE / ".gemini"
+        gemini = paths.ROOTS.home / ".gemini"
         self.assertEqual(tp.antigravity_home, gemini / "antigravity-cli")
         self.assertEqual(tp.antigravity_config_dir, gemini / "config")
         self.assertEqual(tp.antigravity_settings, gemini / "antigravity-cli" / "settings.json")

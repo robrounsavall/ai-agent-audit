@@ -560,3 +560,36 @@ class TestAntigravityRow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGhFallback(unittest.TestCase):
+    def test_empty_gh_hosts_uses_config_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "testuser"
+            home.mkdir()
+            locs = accounts.Locations(
+                home=home,
+                appdata=home / "Library" / "Application Support",
+                claude_home=home / ".claude",
+                claude_json=home / ".claude.json",
+                codex_home=home / ".codex",
+                codex_auth=home / ".codex" / "auth.json",
+                codex_config=home / ".codex" / "config.toml",
+                cursor_db=home / "state.vscdb",
+                cursor_mcp=[],
+                grok_home=home / ".grok",
+                grok_config=home / ".grok" / "config.toml",
+                grok_auth=home / ".grok" / "auth.json",
+                copilot_dirs=[],
+                grok_bot_root=home / "Grok Bot",
+                gh_hosts=[],
+                gitconfigs=[],
+                extra_mcp=[],
+                repo_roots=[],
+                claude_desktop_config=home / "claude_desktop_config.json",
+                config=home / "xdg-config",
+            )
+            rows = accounts.gh_rows(locs)
+            self.assertTrue(rows)
+            self.assertNotEqual(rows[0].get("signed_in"), "unreadable")
+            self.assertIn("xdg-config", rows[0].get("source", "") + str(rows[0]))

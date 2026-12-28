@@ -40,20 +40,28 @@ other files, in scan output, or in the user's chat transcripts.
 
 ## macOS and Linux
 
-Use this section in place of Windows steps 1 through 6. From an existing
-v0.4 checkout, check `python3 --version` for Python 3.11 or newer.
-If the checkout or Python is missing, stop and tell the user.
+Use this section in place of Windows steps 1 through 6. From a checkout of
+this branch, check that Python 3.11 or newer is available. `./aiscan.sh`
+looks for `python3`, then `python3.14` through `python3.11`, then `python`,
+and stops if none is new enough. Set `PYTHON` to a specific interpreter if
+needed. If the checkout or Python is missing, stop and tell the user.
 Run in Bash, keeping the ground rules above.
 
-    ./aiscan.sh all --briefing
-    python3 core/agent_summary.py --evidence-root "$(python3 core/scan_paths.py --print-latest)"
+    ./aiscan.sh all --agent-mode --launched-by "<harness>" --reason "<why>"
 
-Read only the summary printed by the second command. Follow the reporting
-limits in steps 6 and 7. The dated scan folder defaults to `~/aiscan/scans`
-or the parent set by `AISCAN_SCANS_ROOT`. Keep the briefing private.
-For a single collector use a command such as `./aiscan.sh cursor`.
+`--agent-mode` hides local paths, writes the agent summary to the terminal,
+and builds `briefing/briefing.html` with secret values masked. Read only
+that summary. Do not open the briefing, `raw/`, or the evidence JSON.
+Follow the reporting limits in steps 6 and 7. The dated scan folder defaults
+to `~/aiscan/scans` or the parent set by `AISCAN_SCANS_ROOT`. Keep the
+briefing private. For a single collector use a command such as
+`./aiscan.sh cursor`.
 
-On macOS the scan checks `~/.claude`, `~/.cursor`, `~/.codex`, `~/.grok`,
+A person running the scan themselves can use `./aiscan.sh all --briefing`.
+That prints the scan folder and an `open` command for the briefing on macOS.
+The default briefing shows secret values, so it stays on the machine.
+
+On macOS the scan checks `~/.claude`, `~/.cursor`, `~/.codex`, `~/.grok`, `~/.gemini/antigravity-cli`,
 common project folders and `~/Library/Application Support` for Claude
 Desktop, Cowork, Cursor, VS Code, JetBrains and Grok Bot. Claude policy
 lives in `/Library/Application Support/ClaudeCode/managed-settings.json`.
