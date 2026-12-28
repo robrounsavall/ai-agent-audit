@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import tomllib
@@ -25,6 +24,7 @@ from urllib.parse import urlsplit, urlunsplit
 import compressed
 import paths
 from codex_permissions import collect_permissions
+from platform_paths import PlatformPaths
 from common import (
     add_base_args,
     classify_rule,
@@ -531,10 +531,9 @@ def desktop_activity(localappdata: Path | None = None) -> dict:
     """
     empty = {"desktop_installed": False, "desktop_last_opened": ""}
     if localappdata is None:
-        env_value = os.environ.get("LOCALAPPDATA")
-        if sys.platform != "win32" or not env_value:
+        localappdata = PlatformPaths().windows_local
+        if localappdata is None:
             return empty
-        localappdata = Path(env_value)
     try:
         packages = [p for p in (localappdata / "Packages").glob("OpenAI.Codex_*") if p.is_dir()]
     except OSError:

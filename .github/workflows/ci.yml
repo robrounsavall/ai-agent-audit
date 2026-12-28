@@ -140,3 +140,17 @@ jobs:
           }
           if ($hits.Count -gt 0) { $hits | ForEach-Object { Write-Host $_ }; exit 1 }
           Write-Host "scrub clean"
+
+  posix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: bash scripts/test-component.sh all
+        shell: bash

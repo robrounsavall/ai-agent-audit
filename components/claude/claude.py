@@ -36,7 +36,12 @@ except ImportError:  # pragma: no cover - non-Windows fallback
 
 import paths
 import wsl
-from device_check import scan_device_check
+from platform_paths import PlatformPaths
+try:
+    from device_check import scan_device_check
+except ModuleNotFoundError:  # loaded by file path, so the component folder is not on sys.path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from device_check import scan_device_check
 from common import (
     APPDATA,
     add_base_args,
@@ -224,8 +229,9 @@ def discover_settings(
     scope_filter: str,
     claude_home: Path,
     repo_roots: list[Path],
+    managed_policy: Path | None = None,
 ) -> list[tuple[str, str, Path]]:
-    """Return (scope, scope_label, path) for user and project Claude settings.
+    """Return (scope, scope_label, path) for user, managed and project Claude settings.
 
     Project files are <repo>/.claude/settings.json and settings.local.json.
     ~/.claude/projects is the transcript store and is not searched.
@@ -248,6 +254,15 @@ def discover_settings(
     for name in ("settings.json", "settings.local.json"):
         add("user", "global", claude_home / name)
 
+    # Managed policy is a macOS/Linux addition. Windows keeps its previous
+    # scopes, so the policy file is only added off Windows unless a caller
+    # passes the path explicitly (tests do this with a synthetic file).
+    if managed_policy is None:
+        roots = PlatformPaths()
+        if roots.platform != "win32":
+            managed_policy = roots.claude_policy
+    if managed_policy is not None:
+        add("managed", "managed", managed_policy)
     if scope_matches(scope_filter, "project"):
         for repo in _repo_candidates(repo_roots):
             label = repo.name or "project"

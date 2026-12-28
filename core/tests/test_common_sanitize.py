@@ -36,6 +36,7 @@ class TestSanitize(unittest.TestCase):
         self.assertNotIn(key, out)
         self.assertIn("REDACTED:aws_key", out)
 
+    @patch.object(common, "USERPROFILE", Path(r"C:\Users\Test User"))
     def test_redact_userprofile_path(self):
         raw = r"C:\Users\Test User\.claude\settings.json"
         out = redact_paths(raw)

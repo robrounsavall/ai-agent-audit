@@ -45,7 +45,7 @@ from pathlib import Path
 
 import agy
 import compressed
-from common import APPDATA, USERPROFILE, sha256_short
+from common import ROOTS, sha256_short
 
 # Override units and their config keys / env vars.
 OVERRIDE_KEYS = (
@@ -96,25 +96,39 @@ class ToolPaths:
     # boundary: derived from cwd, never persisted).
     grok_project_config: Path | None
     # VS Code (surface for Copilot Chat and other AI extensions); derives from root
-    vscode_root: Path = APPDATA / "Code"
-    vscode_settings: Path = APPDATA / "Code" / "User" / "settings.json"
-    vscode_global_storage: Path = APPDATA / "Code" / "User" / "globalStorage"
-    vscode_workspace_storage: Path = APPDATA / "Code" / "User" / "workspaceStorage"
-    vscode_logs: Path = APPDATA / "Code" / "logs"
+    vscode_root: Path = ROOTS.appdata / "Code"
+    vscode_settings: Path = ROOTS.appdata / "Code" / "User" / "settings.json"
+    vscode_global_storage: Path = ROOTS.appdata / "Code" / "User" / "globalStorage"
+    vscode_workspace_storage: Path = ROOTS.appdata / "Code" / "User" / "workspaceStorage"
+    vscode_logs: Path = ROOTS.appdata / "Code" / "logs"
     # Antigravity CLI (agy). Config dir is shared with other ~/.gemini tools.
-    antigravity_home: Path = USERPROFILE / ".gemini" / "antigravity-cli"
-    antigravity_brain: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "brain"
-    antigravity_conversations: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "conversations"
-    antigravity_settings: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "settings.json"
+    antigravity_home: Path = ROOTS.home / ".gemini" / "antigravity-cli"
+    antigravity_brain: Path = ROOTS.home / ".gemini" / "antigravity-cli" / "brain"
+    antigravity_conversations: Path = ROOTS.home / ".gemini" / "antigravity-cli" / "conversations"
+    antigravity_settings: Path = ROOTS.home / ".gemini" / "antigravity-cli" / "settings.json"
     antigravity_summaries_db: Path = (
-        USERPROFILE / ".gemini" / "antigravity-cli" / "conversation_summaries.db"
+        ROOTS.home / ".gemini" / "antigravity-cli" / "conversation_summaries.db"
     )
-    antigravity_history: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "history.jsonl"
-    antigravity_logs: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "log"
-    antigravity_cache: Path = USERPROFILE / ".gemini" / "antigravity-cli" / "cache"
-    antigravity_config_dir: Path = USERPROFILE / ".gemini" / "config"
+    antigravity_history: Path = ROOTS.home / ".gemini" / "antigravity-cli" / "history.jsonl"
+    antigravity_logs: Path = ROOTS.home / ".gemini" / "antigravity-cli" / "log"
+    antigravity_cache: Path = ROOTS.home / ".gemini" / "antigravity-cli" / "cache"
+    antigravity_config_dir: Path = ROOTS.home / ".gemini" / "config"
     # Safe source label per override unit (claude|codex|cursor_projects|cursor_db|grok|antigravity|vscode)
     sources: dict[str, str] = field(default_factory=dict)
+
+
+def native_chat_dirs(tp: ToolPaths) -> list[Path]:
+    """Native transcript roots shared by the secrets and PII scans."""
+    return [
+        tp.claude_projects,
+        tp.codex_sessions,
+        tp.cursor_projects,
+        tp.grok_sessions,
+        tp.antigravity_brain,
+        tp.antigravity_logs,
+        tp.antigravity_history,
+        tp.antigravity_home / "cli.log",
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -173,19 +187,19 @@ def _pick(unit: str, cli: dict, config: dict, env_value: str | None) -> tuple[Pa
 
 def _default_for(unit: str) -> Path:
     if unit == "claude_home":
-        return USERPROFILE / ".claude"
+        return ROOTS.home / ".claude"
     if unit == "codex_home":
-        return USERPROFILE / ".codex"
+        return ROOTS.home / ".codex"
     if unit == "cursor_projects":
-        return USERPROFILE / ".cursor" / "projects"
+        return ROOTS.home / ".cursor" / "projects"
     if unit == "cursor_db":
-        return APPDATA / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        return ROOTS.appdata / "Cursor" / "User" / "globalStorage" / "state.vscdb"
     if unit == "grok_home":
-        return USERPROFILE / ".grok"
+        return ROOTS.home / ".grok"
     if unit == "antigravity_home":
-        return USERPROFILE / ".gemini" / "antigravity-cli"
+        return ROOTS.home / ".gemini" / "antigravity-cli"
     if unit == "vscode_root":
-        return APPDATA / "Code"
+        return ROOTS.appdata / "Code"
     raise ValueError(unit)
 
 
@@ -217,7 +231,7 @@ def resolve_grok_project_config(start: Path | None = None) -> Path | None:
 def _agy_config_dir(agy_home: Path, source: str) -> Path:
     """Shared global config dir (`<gemini root>/config`) next to the Antigravity home."""
     if source == "default":
-        return USERPROFILE / ".gemini" / "config"
+        return ROOTS.home / ".gemini" / "config"
     return agy_home.parent / "config"
 
 
@@ -252,9 +266,9 @@ def resolve_tool_paths(
         codex_auth=codex_home / "auth.json",
         cursor_projects=cursor_projects,
         cursor_db=cursor_db,
-        cursor_user_mcp=USERPROFILE / ".cursor" / "mcp.json",
-        cursor_appdata_mcp=APPDATA / "Cursor" / "mcp.json",
-        shared_mcp=USERPROFILE / ".mcp.json",
+        cursor_user_mcp=ROOTS.home / ".cursor" / "mcp.json",
+        cursor_appdata_mcp=ROOTS.appdata / "Cursor" / "mcp.json",
+        shared_mcp=ROOTS.home / ".mcp.json",
         grok_home=grok_home,
         grok_sessions=grok_home / "sessions",
         grok_config=grok_home / "config.toml",

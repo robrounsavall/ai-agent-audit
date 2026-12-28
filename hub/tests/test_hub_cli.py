@@ -109,6 +109,7 @@ class IngestCommandTests(CliCase):
         self.scan_folder("local/aiscan-results/20261018-090000")
         env = {
             "AISCAN_SCANS_ROOT": str(scans),
+            "AISCAN_PLATFORM": "win32",
             "LOCALAPPDATA": str(self.tmp / "local"),
         }
         with mock.patch.dict(os.environ, env, clear=False):

@@ -160,8 +160,9 @@ In the order I would do it.
 
 ## Known limits
 
-- Windows-first, like the scanner. The hub itself runs anywhere Python
-  does, and its tests do not depend on Windows.
+- The hub stores data under `~/Library/Application Support/aiscan/hub` on
+  macOS and `$XDG_DATA_HOME/aiscan/hub` on Linux (default `~/.local/share/aiscan/hub`).
+  Windows uses `%LOCALAPPDATA%\aiscan\hub`.
 - `http.server` is fine for one person and a handful of machines. It is
   not a hardened internet-facing server. Put a real reverse proxy in front
   of it before exposing it beyond a network you trust.

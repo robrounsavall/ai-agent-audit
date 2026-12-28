@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core"))
 import agy
 from common import mask_secrets, read_json_object, url_host
+from platform_paths import PlatformPaths
 
 VERSION = "0.1.0"
 
@@ -1010,8 +1011,8 @@ def collect_inventory(
     include_repo_roots: bool = True,
     redact: bool = False,
 ) -> dict[str, Any]:
-    home = home or Path.home()
-    appdata = appdata or Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+    home = home or PlatformPaths().home
+    appdata = appdata or PlatformPaths(home=home).appdata
 
     sources, records = scan_fixed_paths(home, appdata)
     roots = repo_roots if repo_roots is not None else default_repo_roots(home)
@@ -1287,7 +1288,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    home = Path.home()
+    home = PlatformPaths().home
     roots = parse_repo_roots(args.repo_roots, home)
     inventory = collect_inventory(
         home=home,

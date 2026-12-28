@@ -17,7 +17,7 @@ import re
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,7 +141,7 @@ class TestFindingDetail(unittest.TestCase):
     def _html(self, redact: str = "", **kwargs) -> str:
         common = sys.modules["common"]
         with mock.patch.dict(os.environ, {"AISCAN_REDACT": redact}), \
-                mock.patch.object(common, "USERPROFILE", Path(PROFILE)), \
+                mock.patch.object(common, "USERPROFILE", PureWindowsPath(PROFILE)), \
                 mock.patch("sys.stderr"):
             return self.briefing.build_html(self.root, customer="Acme", operator="Op", **kwargs)
 
@@ -191,14 +191,14 @@ class TestFindingDetail(unittest.TestCase):
 
     def test_username_is_scrubbed_in_every_spelling_a_tool_folds_it_into(self):
         common = sys.modules["common"]
-        with mock.patch.object(common, "USERPROFILE", Path(PROFILE)):
+        with mock.patch.object(common, "USERPROFILE", PureWindowsPath(PROFILE)):
             scrub = self.briefing._scrub_user_slug
             self.assertEqual(scrub("C--Users-Test-User-code"), "C--Users-<user>-code")
             # Grok percent-encodes the workspace path into a folder name.
             self.assertEqual(scrub("C%3A%5CUsers%5CTest%20User%5Ccode"), "C%3A%5CUsers%5C<user>%5Ccode")
             self.assertEqual(scrub("c%3A%2FUsers%2Ftest%20user%2Fcode"), "c%3A%2FUsers%2F<user>%2Fcode")
             self.assertEqual(scrub("ContestUserland"), "ContestUserland")
-        with mock.patch.object(common, "USERPROFILE", Path("C:\\Users\\me")):
+        with mock.patch.object(common, "USERPROFILE", PureWindowsPath("C:\\Users\\me")):
             # A one-word name is left to redact_paths: it is too short to
             # replace safely inside other words.
             self.assertEqual(self.briefing._scrub_user_slug("C--Users-me-code"), "C--Users-me-code")

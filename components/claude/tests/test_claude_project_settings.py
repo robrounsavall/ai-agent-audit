@@ -45,6 +45,19 @@ def tool_paths(root: Path, home: Path) -> claude.paths.ToolPaths:
 
 @mock.patch.object(claude, "scan_device_check", new=lambda: ({}, []))
 class TestProjectSettings(unittest.TestCase):
+    def test_managed_policy_in_full_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "testuser"
+            policy = Path(tmp) / "managed-settings.json"
+            policy.write_text("{}", encoding="utf-8")
+            self.assertEqual(
+                claude.discover_settings("all", home, [], managed_policy=policy),
+                [("managed", "managed", policy)],
+            )
+            self.assertEqual(
+                claude.discover_settings("workspace", home, [], managed_policy=policy), []
+            )
+
     def test_repo_settings_found_transcripts_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -184,6 +197,25 @@ class TestSafeUrl(unittest.TestCase):
             claude.safe_url("https://otel.example:4318/v1/traces?token=sekret"),
             "https://otel.example:4318/v1/traces",
         )
+
+
+class TestManagedPolicyPlatform(unittest.TestCase):
+    def test_windows_default_skips_managed_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "testuser"
+            policy = Path(tmp) / "managed-settings.json"
+            policy.write_text("{}", encoding="utf-8")
+            fake = mock.Mock()
+            fake.platform = "win32"
+            fake.claude_policy = policy
+            with mock.patch.object(claude, "PlatformPaths", return_value=fake):
+                self.assertEqual(claude.discover_settings("all", home, []), [])
+            fake.platform = "darwin"
+            with mock.patch.object(claude, "PlatformPaths", return_value=fake):
+                self.assertEqual(
+                    claude.discover_settings("all", home, []),
+                    [("managed", "managed", policy)],
+                )
 
 
 if __name__ == "__main__":

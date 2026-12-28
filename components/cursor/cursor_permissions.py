@@ -11,13 +11,13 @@ copied into evidence.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 import configfmt
+from platform_paths import PlatformPaths
 from common import USERPROFILE, make_finding, make_rule, mask_secrets, redact_paths, redaction_disabled
 
 APPLICATION_USER_KEY = (
@@ -533,12 +533,7 @@ def _apply_ide_state(state: dict, res: _Result) -> None:
 # --------------------------------------------------------------------------
 
 def default_install_dirs() -> list[tuple[str, Path]]:
-    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-    local = os.environ.get("LOCALAPPDATA")
-    dirs = [("system", Path(program_files) / "Cursor")]
-    if local:
-        dirs.append(("user", Path(local) / "Programs" / "cursor"))
-    return dirs
+    return PlatformPaths().cursor_installs
 
 
 def detect_install(install_dirs) -> tuple[str, str]:
@@ -550,7 +545,8 @@ def detect_install(install_dirs) -> tuple[str, str]:
         else:
             path, scope = item, ("system" if index == 0 else "user")
         try:
-            data, err = configfmt.load_jsonc(Path(path) / "resources" / "app" / "product.json")
+            resources = "Resources" if Path(path).name == "Contents" else "resources"
+            data, err = configfmt.load_jsonc(Path(path) / resources / "app" / "product.json")
         except (RecursionError, ValueError):
             continue
         if err is None and isinstance(data, dict) and isinstance(data.get("version"), str):
