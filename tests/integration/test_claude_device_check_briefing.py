@@ -122,3 +122,46 @@ class DeviceBriefing(unittest.TestCase):
         for name in ("claude-device-check", "access-map"):
             section = page.split(f'id="{name}"', 1)[1].split("</section>", 1)[0]
             self.assertIn("NO SE PUEDE LEER", section)
+
+
+class WorkerOnlyBriefing(unittest.TestCase):
+    def test_worker_only_archive_is_not_detected(self):
+        import struct
+        sys.path.insert(0, str(ROOT / "components/claude"))
+        import device_check as dc
+
+        def asar(files, content=b""):
+            raw = json.dumps({"files": files}).encode()
+            padded = raw + b"\0" * (-len(raw) % 4)
+            return struct.pack("<4I", 4, len(padded) + 8, len(padded) + 4, len(raw)) + padded + content
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            root = home / "Claude_20.3155.2.0_x64__pub"
+            folder = root / "app/resources"
+            folder.mkdir(parents=True)
+            (folder / "app.asar").write_bytes(asar(
+                {"src": {"files": {"heavyWorkWorker.js": {}}}}, b"heavyWorkWorker"))
+            check, findings = dc.scan_device_check(home=home, env={}, install_roots=[root],
+                                                   data_roots=[home / "data"])
+            self.assertTrue(check["installs"][0]["asar"]["readable"])
+            self.assertTrue(check["installs"][0]["asar"]["indicators"]["heavyWorkWorker"])
+            self.assertEqual(check["status"], "not_detected")
+            self.assertEqual(check["active_scanner"], dict(status="not_detected", artifacts=[]))
+            self.assertEqual(check["artifacts_found"], [])
+            self.assertEqual([f["id"] for f in findings], [])
+            env = dict(collector="claude", version="1.0.0", platform_detected=True, rules=[],
+                       summary=dict(claude_device_check=check), findings=findings)
+            scan = Path(tmp) / "scan"
+            (scan / "evidence").mkdir(parents=True)
+            (scan / "evidence/claude.json").write_text(json.dumps(env), encoding="utf-8")
+            for lang, absent, detected, version in (
+                ("en", "NOT DETECTED", "DETECTED", "Installed Claude Desktop version:"),
+                ("es", "NO DETECTADO", "DETECTADO", "Versión instalada de Claude Desktop:"),
+            ):
+                page = briefing.build_html(scan, customer="Example", operator="Test", lang=lang)
+                section = page.split('id="claude-device-check"', 1)[1].split("</section>", 1)[0]
+                self.assertIn(version, section)
+                self.assertIn("20.3155.2", section)
+                self.assertIn(absent, section)
+                self.assertNotIn(">" + detected + "<", section)

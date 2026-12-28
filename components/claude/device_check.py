@@ -368,7 +368,13 @@ def scan_device_check(*, platform=None, env=None, home=None, install_roots=None,
                     continue
                 if version and not install["version"]:
                     install.update(version=version, version_source="app.asar/package.json")
-                install["artifacts"].extend("app.asar:" + k for k, v in archive["indicators"].items() if v)
+                markers = archive["indicators"]
+                # heavyWorkWorker also ships in builds without the scanner, so it
+                # counts only as supporting context next to a scanner marker.
+                scanner = bool(install["umber_finch_files"] or markers["umber-finch"]
+                               or markers["device_check_token"])
+                install["artifacts"].extend("app.asar:" + k for k, v in markers.items()
+                                            if v and (scanner or k != "heavyWorkWorker"))
                 if not archive["readable"]:
                     install["readable"] = False
 
