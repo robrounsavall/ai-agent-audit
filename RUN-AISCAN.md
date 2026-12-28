@@ -275,6 +275,11 @@ the path exists but is not a scan folder, it prints
 and exits 1. Do not open the HTML from this file's agent steps. The person
 running the scan can open it locally.
 
+### Spanish briefing (only if the user asks)
+Add `-Lang es` to `aiscan.ps1` or to `scripts\build-draft-report.ps1` to
+write the HTML briefing in Spanish. The default is `en`. Evidence and the
+scan are the same either way.
+
 ## 6. Read the results (only these fields)
 Do not open `evidence\*.json`. Run the summary instead:
 

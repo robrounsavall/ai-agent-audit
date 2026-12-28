@@ -58,6 +58,13 @@ each collector's `__version__` and appear in the evidence envelopes.
   table, with remediation guidance for each of its findings. Scan-to-scan
   changes (new or removed MCP servers, posture findings, allow rules)
   work with no extra setup.
+- Spanish briefing. `-Lang es` on `aiscan.ps1` and
+  `scripts\build-draft-report.ps1` (`--lang es` on
+  `report\build-briefing.py`) writes the HTML briefing in Spanish. The
+  default stays `en` and its output is unchanged. Text comes from
+  `report\locales\en.json` and `es.json`; anything without a Spanish entry
+  stays English. Paths, commands, config keys, and tool names are not
+  translated.
 
 ### Changed
 
