@@ -45,6 +45,7 @@ AGENT_COLLECTORS = {
     "copilot": "GitHub Copilot",
     "grok": "Grok Build",
     "grok-bot": "Grok Bot",
+    "antigravity": "Antigravity CLI",
     "cloud-agents": "Cursor cloud agents",
 }
 

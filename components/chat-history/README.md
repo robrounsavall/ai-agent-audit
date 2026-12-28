@@ -8,6 +8,10 @@ Aggregates transcript volume, retention, and secret-hit indicators across tools.
 | In `aiscan all` | yes |
 | Deps | stdlib only |
 
+Antigravity CLI uses one transcript per conversation, preferring
+`transcript.jsonl`, then `transcript_full.jsonl`, then the corresponding
+chunk files. Hit values and surrounding messages stay out of the briefing.
+
 ## Test
 
 ```powershell

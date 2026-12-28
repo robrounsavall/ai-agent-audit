@@ -521,5 +521,42 @@ class TestAccountsMain(unittest.TestCase):
             self.assertNotIn("SENTINEL", json.dumps(written))
 
 
+class TestAntigravityRow(unittest.TestCase):
+    def _rows(self, layout: Layout, home: Path | None) -> list[dict]:
+        import dataclasses
+
+        locs = dataclasses.replace(layout.locs(repo_roots=[]), antigravity_home=home)
+        return [r for r in accounts.collect(locs, environ={})["accounts"] if r["tool"] == "antigravity"]
+
+    def test_absent_install_is_not_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = Layout(Path(tmp))
+            rows = self._rows(layout, layout.home / ".gemini" / "antigravity-cli")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["auth_method"], "not_present")
+        self.assertEqual(rows[0]["source"], "~/.gemini/antigravity-cli")
+
+    def test_no_row_without_a_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._rows(Layout(Path(tmp)), None), [])
+
+    def test_onboarding_gives_plan_and_credentials_are_not_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = Layout(Path(tmp))
+            home = layout.home / ".gemini" / "antigravity-cli"
+            (home / "cache").mkdir(parents=True)
+            (home / "cache" / "onboarding.json").write_text(
+                json.dumps({"enterpriseOnboardingComplete": True}), encoding="utf-8-sig"
+            )
+            (home / "installation_id").write_text("SENTINEL_INSTALL_ID", encoding="utf-8")
+            marker = layout.appdata / "Antigravity" / "credential-user-scope"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("SENTINEL_CREDENTIAL", encoding="utf-8")
+            rows = self._rows(layout, home)
+        self.assertEqual(rows[0]["plan"], "enterprise")
+        self.assertEqual(rows[0]["signed_in"], "unknown")
+        self.assertNotIn("SENTINEL", json.dumps(rows))
+
+
 if __name__ == "__main__":
     unittest.main()

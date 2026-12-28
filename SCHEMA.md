@@ -267,15 +267,57 @@ before sharing it.
 | `codex` | `~/.codex/sessions/**/*.jsonl` (session prefixes + aggregated approval events) and `~/.codex/config.toml` (durable posture: trust, sandbox, approval, MCP, apps, telemetry, hooks) plus auth presence | Session parsing/redaction hardened; user-level config.toml parsed. Trusted-project `.codex/config.toml` layers remain additional coverage. |
 | `grok` | `~/.grok/config.toml` (durable posture: `[ui].permission_mode`/`yolo`, `[mcp_servers.*]`, `[permission].allow`, `[subagents]`, `[memory]`) plus `<git-root>/.grok/config.toml` project layer; `~/.grok/sessions/**/summary.json` (metadata-only: session count, model distribution, message counts) and sibling `chat_history.jsonl`/`updates.jsonl`/`events.jsonl` (count/size only, never content in evidence) plus auth presence | `~/.grok/config.toml` uses the same `[mcp_servers.<name>]` TOML shape as Codex. `permission_mode = "always-approve"` or `yolo = true` is the headline critical finding. This collector is Grok Build, not Cursor's Grok Bot desktop app. |
 | `grok-bot` | `%APPDATA%\Grok Bot` top-level names from a real install (presence, size, count, mtime only): `sand-secrets.json`, `box-secrets-push-state.v1.json`, `lockfile`, `desktop-status.json`, `Preferences`, `gateway-descriptor.json`, `Local State`, `window-state.json`, plus Chromium dirs (`Local Storage`, `Session Storage`, `Network`, `Cache`, …) and `sand-client-persistence`. Nothing under that directory is opened. | Cursor's Grok Bot desktop client. `local_execution` is `unknown` (`not_determinable_offline`): those names do not show whether local execution is on. No `rules` rows. Secrets-store and lockfile findings are presence only. |
+| `antigravity` | `~/.gemini/antigravity-cli/settings.json` (durable posture: `toolPermission`, `agentMode`, `allowNonWorkspaceAccess`, `enableTerminalSandbox`, `artifactReviewPolicy`, `trustedWorkspaces`, `permissions` allow/ask/deny), shared `~/.gemini/config/mcp_config.json`, `config.json`, plugin `mcp_config.json`, `hooks.json` and sidecar manifests, workspace `<repo>/.agents/plugins/*`; `conversation_summaries.db`, `conversations/*.db`, `brain/**`, `history.jsonl` and logs (counts, sizes, times only); `cache/onboarding.json` booleans; existence of `%APPDATA%\Antigravity\credential-user-scope` | Antigravity CLI (`agy`), not the Antigravity IDE and not Gemini CLI. See the Antigravity section below. Conversation text, titles, previews and prompts never enter evidence. |
 | `accounts` | Plain identity fields only. See the accounts section below. | Signed-in identity per tool. No token, API key, password, or cookie values. No network. |
 | `vscode` | `%APPDATA%\Code\User\settings.json`, `globalStorage`, `workspaceStorage/*/chatSessions` (metadata only), `~/.vscode/extensions`, workspace `.vscode/settings.json` + `mcp.json`, JetBrains config | Replaces `copilot` (1.0.0); finding ids moved `copilot.*` -> `vscode.*` (the v1 lineage lives under `vscode.copilot.*`). Older `copilot.json` evidence is read as `vscode` by the briefing and scan diff. Finding ids are not rewritten, so the first diff after the rename lists old `copilot.*` ids as resolved and the new `vscode.*` ids as added. |
-| `chat-history` | Claude, Codex (`~/.codex/sessions` and `archived_sessions` rollout JSONL, including `.jsonl.zst`), Cursor, Cursor Composer, Grok, and VS Code Copilot chat sessions | Writes raw markdown to `raw/chat-history/`. The Copilot source folder stays `copilot`. Evidence is counts, secret-hit findings, and Codex coverage notes (unreadable compressed rollouts, session files with no recognized messages, and `thread_history_*.sqlite` not read). Message text stays in `raw/`. |
+| `chat-history` | Claude, Codex (`~/.codex/sessions` and `archived_sessions` rollout JSONL, including `.jsonl.zst`), Cursor, Cursor Composer, Grok, Antigravity (`brain/<id>/.system_generated/logs/transcript.jsonl`), and VS Code Copilot chat sessions | Writes raw markdown to `raw/chat-history/`. The Copilot source folder stays `copilot`. Evidence is counts, secret-hit findings, and Codex coverage notes (unreadable compressed rollouts, session files with no recognized messages, and `thread_history_*.sqlite` not read). Message text stays in `raw/`. |
 | `git-posture` | Repos under user-specified roots | `.env` in history, hook presence, branch protection (opt-in `gh`), large blobs. |
 | `secrets-scan` | `raw/chat-history/` + repo roots | Betterleaks, gitleaks, or trufflehog wrapper (first one found). `summary.scanner` names it; `summary.scanner_mode` is `betterleaks-v1` or `betterleaks-v2` for Betterleaks. Betterleaks validation is always forced off. Evidence samples shorten the secret (first and last four characters). File paths for those hits stay in `raw/secrets-scan/findings.csv` and are not removed by `-Redact`. Other evidence text is masked only when redaction is on. |
 | `cloud-agents` | Official Cloud Agents API, `GET https://api.cursor.com` only, with a user-supplied `CURSOR_API_KEY` | Opt-in. Not part of `aiscan all`. Does not read the Cursor IDE session token or call `cursor.com/api/dashboard`. Does not call `GET /v1/repositories` or the enterprise Admin API. |
 | `telemetry` | Local files only: OTLP JSON / JSON-lines (`--otel-file`) and Splunk JSON or CSV exports (`--splunk-export`) | Opt-in `aiscan telemetry`. Not part of `aiscan all`. Counts tool decisions and usage. Does not store prompts, commands, or secret values. `cost_cents` is copied from a Cursor dashboard usage export and is never estimated from tokens. |
 | `changes` | Derived. Not a collector. `python core/scan_diff.py` compares two evidence roots and writes `evidence/changes.json` | The briefing loader skips this file when it walks collector envelopes and passes it only to the changes section. |
 | `agent-summary` | Derived. Not a collector. `aiscan summary` (and every scan) writes `evidence/agent-summary.json` | Safe fields only: collector, detection, and finding severity, title, category, and evidence count, plus optional `run_origin`. The briefing loader skips this file and `run-status.json`. |
+
+## Antigravity CLI (`antigravity`)
+
+`evidence/antigravity.json` is a normal envelope (collector `antigravity`, version 1.0.0). When neither `~/.gemini/antigravity-cli` nor `%LOCALAPPDATA%\agy\bin\agy.exe` exists, `platform_detected` is false and `summary` holds only `conversation_count`, `rules`, `mcp_servers` (all 0) and `binary_present` (false).
+
+Rules (`platform` `antigravity`):
+
+- `mcp_tool` rows, `rule` `mcp__<server>`, from `config/mcp_config.json` and enabled plugins' `mcp_config.json`. Global and user-plugin rows are `user_config`; workspace plugin rows are `project_config` with `scope` `project`.
+- One row per `permissions` entry in `settings.json`, with `decision` allow, ask or deny after known overrides, `configured_decision` when overridden, `wildcard` true for broad targets, `rule` the sanitized `action(target)` text, and `rule_type`: `bash` (`command`, `unsandboxed`), `other` (`mcp` permission, separate from server registrations), `web_fetch` (`read_url`, `execute_url`, `download_url`), `edit` (`read_file`, `write_file`; `read_file` rows are read grants despite the type). Wildcard allows carry `risk` high or medium.
+
+Findings are listed in the component README. Ids start with `antigravity.`.
+The briefing omits Antigravity chat and PII hit values and surrounding text in every mode.
+Scan differences record permission setting changes in `changes.collectors.antigravity.posture`
+as `key`, `before`, and `after`.
+
+Summary fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `binary_present` | bool | `agy.exe` found under `%LOCALAPPDATA%\agy\bin` |
+| `settings_exists`, `settings_parsed` | bool | |
+| `tool_permission` | string | `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`, or `unknown`. The default is `request-review` |
+| `agent_mode` | string | `default` when empty, `unspecified` when absent, otherwise `accept-edits`, `auto`, `plan` or `unknown` |
+| `artifact_review_policy` | string | |
+| `allow_non_workspace_access`, `terminal_sandbox_enabled` | bool | |
+| `trusted_workspaces` | int | Count only |
+| `model_provider`, `model` | string | |
+| `gcp_keys`, `custom_models_config_keys` | list of string | Key names only, never values |
+| `permission_allow_rules`, `permission_ask_rules`, `permission_deny_rules` | int | |
+| `mcp_servers`, `mcp_servers_inactive` | int | Active servers, and servers of disabled plugins |
+| `plugins`, `plugins_enabled`, `plugins_disabled`, `plugin_marketplaces`, `hook_commands`, `plugin_sidecars` | int | |
+| `workspaces_scanned`, `workspace_agent_dirs`, `workspace_rule_files`, `workspace_skill_files` | int | |
+| `conversation_count`, `total_steps`, `subagent_conversations`, `killed_conversations`, `workspace_count` | int | From `conversation_summaries.db`; `conversation_count` falls back to file counts without it |
+| `conversation_index_present` | bool | |
+| `oldest_activity`, `newest_activity`, `newest_user_input`, `prompt_history_newest` | ISO8601 UTC or empty | The zero time `0001-01-01` is treated as no time |
+| `status_distribution`, `source_distribution`, `agent_distribution` | map string to int | Lower-cased short labels |
+| `workspace_names` | list of string | Up to 50 workspace folder base names, hashed with `-Redact` |
+| `conversation_db_files`, `conversation_db_bytes`, `brain_conversations`, `transcript_files`, `transcript_bytes`, `step_output_files`, `user_uploaded_files`, `scratch_files`, `prompt_history_records`, `prompt_history_bytes`, `log_files`, `log_bytes` | int | File counts and sizes; no file content |
+| `account_type`, `onboarding_complete` | string, bool | `enterprise`, `consumer`, or `unknown`, from `cache/onboarding.json` |
+| `credential_store_present` | bool | Existence of `%APPDATA%\Antigravity\credential-user-scope` |
+| `rules`, `findings` | int | |
 
 ## Cloud agent inventory (`cloud-agents`)
 
@@ -407,7 +449,7 @@ Each `accounts[]` object:
 
 | Field | Notes |
 |---|---|
-| `tool` | `claude-code`, `codex`, `cursor`, `copilot`, `grok`, `grok-bot`, `git`, `gh`, or `mcp:<server>`. |
+| `tool` | `claude-code`, `codex`, `cursor`, `copilot`, `grok`, `grok-bot`, `antigravity`, `git`, `gh`, or `mcp:<server>`. |
 | `signed_in` | `yes`, `no`, or `unknown`. |
 | `account` | Email or username. Empty when only an API key is present. |
 | `organization` | Organization, team, or GitHub host when stored in plain config. |
@@ -427,6 +469,7 @@ What each tool reads, and what is deliberately not read:
 | Cursor | A **copy** of `state.vscdb`. Query keys: `cursorAuth/cachedEmail`, `cursorAuth/stripeMembershipType`, `cursorAuth/cachedSignUpType`, `cursorAuth/stripeSubscriptionStatus`. The original file is not opened. | Every other key, including access and refresh tokens. |
 | Copilot | Top-level JSON in the Copilot globalStorage directory (email, `organizationLogin`, `sku`) and a short `copilot-user` file. | Files whose names contain `token`, `secret`, or `cookie`. |
 | Grok CLI | `~/.grok/auth.json`, `user-settings.json`, `user_settings.json`, `user-settings.toml`. Allowlisted keys only (email, username, org, plan, last sign-in). | Token and API key values. Session transcripts. |
+| Antigravity CLI | `~/.gemini/antigravity-cli/cache/onboarding.json` booleans only, giving `plan` of `enterprise` or `consumer`. `signed_in` stays `unknown` because tokens are in the OS keyring. | `%APPDATA%\Antigravity\credential-user-scope` and every auth or credential file, `installation_id`, conversations. |
 | Grok Bot | `desktop-status.json`, `Preferences`, `Local State`. Allowlisted keys only. | Cookies, Local Storage, Session Storage, Network, Cache, `sand-secrets.json`, `box-secrets-push-state.v1.json`. |
 | GitHub CLI | `hosts.yml` lines whose key is `user`. | `oauth_token` and every other key. |
 | git | Global config `[user]` `email` and `name`. | Credential helpers, `include` files, other sections. |

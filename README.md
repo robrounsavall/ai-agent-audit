@@ -2,8 +2,9 @@
 
 aiscan is an offline Windows scanner that shows what AI coding agents can
 reach and do on a machine. One command inventories what Claude Code, Claude
-Cowork, Cursor, Codex, GitHub Copilot, Grok Build and Grok Bot are allowed to
-do, what chat history they keep locally, and where secrets may have landed.
+Cowork, Cursor, Codex, GitHub Copilot, Grok Build, Grok Bot and Antigravity CLI
+(`agy`) are allowed to do, what chat history they keep locally, and where
+secrets may have ended up.
 The output is an evidence folder and a one-file HTML briefing. Raw chat
 transcripts stay in the local `raw/` directory. By default the evidence and
 the briefing are unredacted: they can include real paths, usernames,
@@ -142,14 +143,15 @@ teams have no inventory of any of it. aiscan answers the first question:
 | `vscode` | VS Code user + workspace settings, `.vscode/mcp.json`, extensions, chat-session metadata; JetBrains Copilot config | Copilot enable state/SKU, agent-mode auto-approve, MCP servers, workspace trust, AI extensions, chat-session counts (no prompt text). Replaces `copilot` |
 | `grok` | `~/.grok/config.toml` + session metadata | permission mode (always-approve/yolo), MCP servers |
 | `grok-bot` | `%APPDATA%\Grok Bot` presence, sizes, and mtimes | desktop app data, secrets-store and lockfile presence, newest activity. Local execution is reported unknown, not absent |
-| `accounts` | Plain identity fields in local config for Claude Code, Codex, Cursor, Copilot, Grok CLI, Grok Bot, git, `gh`, and MCP auth method | signed-in yes/no/unknown, email or username, org, plan, auth method, home-relative source, last sign-in when a timestamp is stored. No token or API key values |
+| `antigravity` | `~/.gemini/antigravity-cli` (`settings.json`, `conversation_summaries.db`, `brain/`, `history.jsonl`, logs) + shared `~/.gemini/config` (`mcp_config.json`, `config.json`, plugins and hooks) + workspace `.agents/` plugins | `toolPermission` (always-proceed), agent mode, non-workspace access, sandbox, allow/ask/deny rules with wildcard allows, MCP servers, hooks, plugin sidecars, conversation counts and times (no text). Credential files are only checked for existence |
+| `accounts` | Plain identity fields in local config for Claude Code, Codex, Cursor, Copilot, Grok CLI, Grok Bot, Antigravity CLI (presence and plan type only), git, `gh`, and MCP auth method | signed-in yes/no/unknown, email or username, org, plan, auth method, home-relative source, last sign-in when a timestamp is stored. No token or API key values |
 | `chat-history` | all transcript sources | volume, retention, secret-hit indicators (content stays in local `raw/`) |
 | `git-posture` | repos under `-RepoRoots`, or by default whichever of `~/repos`, `~/code`, `~/src`, `~/projects`, `~/source`, `~/dev`, `~/git`, `~/work`, `~/workspace`, `~/cursor-projects`, `~/Documents/GitHub`, `~/Documents/repos` exist | `.env` in history, hooks, ignore posture, large blobs |
 | `secrets-scan` | chat corpus + repo roots | Betterleaks, gitleaks, or trufflehog findings. Secret samples in evidence are shortened. Full file paths stay in `raw/`. Other paths in evidence are masked only with `-Redact`. Needs one of them installed, see [Prerequisites](#prerequisites) |
 | `pii-scan` | chat corpus | regulated-data indicators: cards (Luhn), SSNs, IBANs, emails, phones, public IPs |
 | `cloud-agents` (not in `all`) | Cursor Cloud Agents API (`GET https://api.cursor.com` only) | agent status, repos, branches, PR URLs, latest run, token totals. No dollar cost, no conversation text by default |
 | `telemetry` (not in `all`) | Local OTLP and Splunk export files | Approval counts and usage. Cursor `cost_cents` is labeled as from the Cursor dashboard usage export. Dollars are never estimated from tokens |
-| `tools/mcp-visibility` (separate tool, not in `aiscan.ps1`) | MCP configs for Claude, Cursor, Codex, Grok Build, shared `.mcp.json` and repo-scoped files | server inventory, definition drift, auth posture (tokens always masked) |
+| `tools/mcp-visibility` (separate tool, not in `aiscan.ps1`) | MCP configs for Claude, Cursor, Codex, Grok Build, Antigravity CLI, shared `.mcp.json` and repo-scoped files | server inventory, definition drift, auth posture (tokens always masked) |
 | `tools/github-access` (separate tool, not in `aiscan.ps1`) | GitHub API, with a token you already have | GitHub Apps installed on organizations you own, and SAML-authorized credentials. A token cannot list personal-account installs, OAuth grants, or tokens you created |
 
 ## Prerequisites
@@ -330,7 +332,9 @@ and exits 1.
 
 If a tool keeps its data somewhere non-standard, copy
 [paths.example.json](paths.example.json) to `paths.json` (gitignored) and edit
-it, or set `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`.
+it, or set `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`. Antigravity CLI has
+no environment variable: use `antigravity_home` in `paths.json` or pass
+`--antigravity-home` to a collector.
 
 More on scan history and telemetry: [docs/scan-history.md](docs/scan-history.md),
 [docs/telemetry-import.md](docs/telemetry-import.md).
@@ -359,7 +363,7 @@ prints `Opened briefing in default browser`.
 Comparing this scan with the previous one is a warning when it fails. That
 warning does not change the exit code.
 
-MCP server inventory (Claude, Cursor, Codex, Grok Build and repo-scoped
+MCP server inventory (Claude, Cursor, Codex, Grok Build, Antigravity CLI and repo-scoped
 configs). This is a separate tool and prints real local paths by default:
 
 ```powershell
@@ -402,6 +406,7 @@ components/
   vscode/
   grok/               # Grok Build (~/.grok), not the Grok Bot desktop app
   grok-bot/           # Grok Bot desktop presence (AppData names, contents unread)
+  antigravity/        # Antigravity CLI (agy): ~/.gemini/antigravity-cli and ~/.gemini/config
   accounts/           # signed-in identity per tool (no token values)
   chat-history/
   git-posture/

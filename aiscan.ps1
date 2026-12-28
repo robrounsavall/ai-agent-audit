@@ -20,7 +20,7 @@
 
 .PARAMETER Collector
     One of: claude cowork cursor codex vscode chat-history git-posture
-    secrets-scan pii-scan grok grok-bot accounts cloud-agents telemetry
+    secrets-scan pii-scan grok grok-bot antigravity accounts cloud-agents telemetry
     discover summary hub hub-import all. Defaults to 'all' when omitted.
 
     'discover' is read-only and writes nothing.
@@ -31,7 +31,7 @@
     half as many collectors as the largest run there. A newer one-collector
     folder is skipped. If that folder is empty, summary looks in the older
     %LOCALAPPDATA%\aiscan-results location and says so.
-    'all' runs the 12 offline collectors and prints a combined summary.
+    'all' runs the 13 offline collectors and prints a combined summary.
     'hub' runs the local dashboard over the hub database (hub\aiscan_hub.py
     serve). It ingests the default scans folder first, so past default
     scans show up without a separate import. It listens on 127.0.0.1 and
@@ -52,7 +52,8 @@
 
 .PARAMETER RepoRoots
     Comma-separated repo roots for git-posture, secrets-scan, Cursor project
-    .cursor/mcp.json, and Grok project .grok/config.toml discovery.
+    .cursor/mcp.json, Grok project .grok/config.toml, and Antigravity
+    workspace .agents/ plugin discovery.
 
 .PARAMETER Keep
     Accepted and implied. Default scans are kept under
@@ -247,7 +248,7 @@
 param(
     [Parameter(Mandatory = $false, Position = 0)]
     [ValidateSet("claude", "cowork", "cursor", "codex", "vscode", "chat-history",
-        "git-posture", "secrets-scan", "pii-scan", "grok", "grok-bot", "accounts",
+        "git-posture", "secrets-scan", "pii-scan", "grok", "grok-bot", "antigravity", "accounts",
         "cloud-agents", "telemetry", "discover", "all", "summary", "hub", "hub-import")]
     [string]$Collector = "all",
 
@@ -392,6 +393,7 @@ $ScriptFor = @{
     "pii-scan"     = "pii-scan\pii-scan.py"
     "grok"         = "grok\grok.py"
     "grok-bot"     = "grok-bot\grok-bot.py"
+    "antigravity"  = "antigravity\antigravity.py"
     "accounts"     = "accounts\accounts.py"
     "cloud-agents" = "cloud-agents\cloud-agents.py"
     "telemetry"    = "telemetry-import\telemetry-import.py"
@@ -404,7 +406,7 @@ $ScriptFor = @{
 # Collectors run by 'all', in order. pii-scan runs last so it can pick up the
 # chat-history export under raw/ from the same run.
 $StdlibOrder = @("claude", "cowork", "cursor", "codex", "vscode", "chat-history",
-    "git-posture", "secrets-scan", "grok", "grok-bot", "pii-scan", "accounts")
+    "git-posture", "secrets-scan", "grok", "grok-bot", "antigravity", "pii-scan", "accounts")
 
 # Resolve real tool-history paths via the shared discover.py so coverage
 # includes override locations. The --json output is SENSITIVE (raw filesystem
@@ -423,7 +425,7 @@ function Resolve-Discovery {
                 $script:PathArgs = @($disc.cli_args)
             }
             if ($disc.PSObject.Properties.Name -contains "native_dirs" -and $disc.native_dirs) {
-                foreach ($d in @($disc.native_dirs.claude_projects, $disc.native_dirs.codex_sessions, $disc.native_dirs.cursor_projects, $disc.native_dirs.grok_sessions)) {
+                foreach ($d in @($disc.native_dirs.claude_projects, $disc.native_dirs.codex_sessions, $disc.native_dirs.cursor_projects, $disc.native_dirs.grok_sessions, $disc.native_dirs.antigravity_brain, $disc.native_dirs.antigravity_logs, $disc.native_dirs.antigravity_cli_log, $disc.native_dirs.antigravity_history)) {
                     if ($d) { $script:NativeRoots += @("--native-roots", $d) }
                 }
             }
@@ -457,6 +459,10 @@ function Get-CollectorExtras {
             if ($RepoRoots) { $extra += @("--repo-roots", $RepoRoots) }
         }
         "grok" {
+            $extra += $script:PathArgs
+            if ($RepoRoots) { $extra += @("--repo-roots", $RepoRoots) }
+        }
+        "antigravity" {
             $extra += $script:PathArgs
             if ($RepoRoots) { $extra += @("--repo-roots", $RepoRoots) }
         }
