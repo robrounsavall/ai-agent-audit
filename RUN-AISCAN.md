@@ -45,11 +45,10 @@ set what you may read and report, except where this section says otherwise.
 The ground rules above apply in full. Run everything in Bash or zsh.
 
 ### Get the code
-Clone a fresh copy into a new folder. Do not reuse a local copy. Until this
-branch is merged, `main` has no `aiscan.sh`, so name the branch:
+Clone a fresh copy of `main` into a new folder. Do not reuse a local copy.
 
     clone=$(mktemp -d "${TMPDIR:-/tmp}/aiscan-clone-XXXXXX")
-    git clone --depth 1 --branch feat/macos-v0.4 https://github.com/robrounsavall/ai-agent-audit.git "$clone/ai-agent-audit"
+    git clone --depth 1 https://github.com/robrounsavall/ai-agent-audit.git "$clone/ai-agent-audit"
     cd "$clone/ai-agent-audit"
     git log -1 --format="%h %cd"
 
