@@ -11,6 +11,10 @@ each collector's `__version__` and appear in the evidence envelopes.
 
 ### Added
 
+- Claude Desktop versions and separate indicators for active device-check
+  code and persistent log or hardware key traces in the English and Spanish
+  briefing and Access Map. Only installed code triggers the active finding.
+
 - GitHub Copilot CLI coverage in the `vscode` collector: reads
   `~/.copilot` (or `COPILOT_HOME`) `settings.json`, the older
   `config.json` layout, and `mcp-config.json` (comments and trailing

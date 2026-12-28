@@ -43,6 +43,7 @@ def tool_paths(root: Path, home: Path) -> claude.paths.ToolPaths:
     )
 
 
+@mock.patch.object(claude, "scan_device_check", new=lambda: ({}, []))
 class TestProjectSettings(unittest.TestCase):
     def test_managed_policy_in_full_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,6 +129,7 @@ class TestProjectSettings(unittest.TestCase):
         self.assertNotIn(str(home), blob)
 
 
+@mock.patch.object(claude, "scan_device_check", new=lambda: ({}, []))
 class TestDesktopOnly(unittest.TestCase):
     def test_desktop_without_code_home(self):
         with tempfile.TemporaryDirectory() as tmp:

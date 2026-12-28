@@ -37,6 +37,7 @@ except ImportError:  # pragma: no cover - non-Windows fallback
 import paths
 import wsl
 from platform_paths import PlatformPaths
+from device_check import scan_device_check
 from common import (
     APPDATA,
     add_base_args,
@@ -54,7 +55,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 COLLECTOR = "claude"
 
@@ -780,20 +781,32 @@ def collect(
     # A Desktop-only install has no Claude Code home. Project settings in a
     # repo also count, so a missing home does not skip the scan.
     platform_detected = code_home or desktop_present or bool(settings_files) or bool(homes)
+    device, device_findings = {}, []
+    if scope_matches(scope_filter, "user"):
+        device, device_findings = scan_device_check()
+    device_summary = {"claude_device_check": device} if device else {}
     envelope = make_envelope(
         COLLECTOR,
         __version__,
         scope_hash,
-        platform_detected=platform_detected,
+        platform_detected=platform_detected or bool(device.get("installs") or device_findings),
     )
-
-    if not platform_detected:
-        envelope["summary"] = {"settings_files": 0, "rules": 0, "findings": 0}
-        return envelope
 
     all_rules: list[dict] = []
     all_findings: list[dict] = []
     seen_finding_ids: set[str] = set()
+    for finding in device_findings:
+        if finding["id"] not in seen_finding_ids:
+            seen_finding_ids.add(finding["id"])
+            all_findings.append(finding)
+
+    if not platform_detected:
+        envelope["findings"] = all_findings
+        envelope["summary"] = {
+            "settings_files": 0, "rules": 0, "findings": len(all_findings), **device_summary,
+        }
+        return envelope
+
     settings_envs: list[tuple[str, dict]] = []
     parse_reasons: list[str] = []
     user_mode = ""
@@ -994,6 +1007,7 @@ def collect(
     envelope["rules"] = all_rules
     envelope["findings"] = all_findings
     envelope["summary"] = {
+        **device_summary,
         "settings_files": len(settings_files),
         "rules": len(all_rules),
         "findings": len(all_findings),
