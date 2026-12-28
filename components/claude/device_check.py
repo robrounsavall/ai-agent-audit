@@ -211,7 +211,10 @@ def _install_version(root, app, package):
             if len(raw) > MAX_METADATA:
                 continue
             if path.suffix == ".plist":
-                value = plistlib.loads(raw).get("CFBundleShortVersionString")
+                plist = plistlib.loads(raw)
+                value = plist.get("CFBundleShortVersionString") if isinstance(plist, dict) else None
+                if not _version(value) and isinstance(plist, dict):
+                    value = plist.get("CFBundleVersion")
             else:
                 xml = ElementTree.fromstring(raw)
                 identity = xml.find("{*}Identity")

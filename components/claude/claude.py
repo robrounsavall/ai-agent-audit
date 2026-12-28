@@ -37,7 +37,11 @@ except ImportError:  # pragma: no cover - non-Windows fallback
 import paths
 import wsl
 from platform_paths import PlatformPaths
-from device_check import scan_device_check
+try:
+    from device_check import scan_device_check
+except ModuleNotFoundError:  # loaded by file path, so the component folder is not on sys.path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from device_check import scan_device_check
 from common import (
     APPDATA,
     add_base_args,
