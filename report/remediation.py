@@ -329,6 +329,50 @@ _EXACT: dict[str, Guide] = {
             "The variables are set in the places the sample names (process or user environment, or settings env).",
         ],
     },
+    "claude.desktop.entry_redirected": {
+        "risk": "Claude Desktop starts a different ASAR entry point",
+        "steps": ["Verify the entry point and reinstall Claude Desktop from a trusted source."],
+    },
+    "claude.desktop.plugin_loader_present": {
+        "risk": "Claude Desktop contains a plugin loader",
+        "steps": ["Review the loader with your administrator before restarting Claude Desktop."],
+    },
+    "claude.desktop.asar_integrity_disabled": {
+        "risk": "Electron ASAR validation is disabled",
+        "steps": ["Restore the official application to reenable integrity checks."],
+    },
+    "claude.desktop.asar_hash_mismatch": {
+        "risk": "The ASAR header differs from the bundle hash",
+        "steps": ["Stop using this copy and verify the bundle against a trusted release."],
+    },
+    "claude.desktop.signature_or_bundle_modified": {
+        "risk": "Claude Desktop has unusual bundle or ownership markers",
+        "steps": ["Ask your administrator to verify the signature and restore standard permissions."],
+    },
+    "claude.desktop.liteloader_data_present": {
+        "risk": "LiteLoaderCC data or backups are present",
+        "steps": ["Confirm whether LiteLoaderCC was approved before removing unused data."],
+    },
+    "claude.desktop.plugin_main_process_code": {
+        "risk": "A plugin declares main process code",
+        "steps": ["Disable untrusted plugins with full Node.js access and review their source."],
+    },
+    "claude.desktop.anticheck_artifacts_present": {
+        "risk": "AntiCheck artifacts are present",
+        "steps": ["Review AntiCheck authorization and restrict access to its files."],
+    },
+    "claude.desktop.network_inspector_artifacts_present": {
+        "risk": "NetworkInspector artifacts are present",
+        "steps": ["Disable unauthorized traffic inspection and review log retention and certificate trust."],
+    },
+    "claude.settings.telemetry_opt_out_configured": {
+        "risk": "Claude telemetry preferences are configured",
+        "steps": ["Compare the opt-out settings with your privacy policy."],
+    },
+    "claude.settings.plugin_home_or_proxy_configured": {
+        "risk": "Claude plugin or proxy settings are configured",
+        "steps": ["Verify the plugin directory and proxy against approved settings."],
+    },
     "claude.permission.bypass_mode": {
         "risk": "Claude Code starts in bypassPermissions mode. Every tool call, including shell commands, runs with no prompt.",
         "steps": [

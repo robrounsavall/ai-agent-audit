@@ -37,6 +37,7 @@ def make_wsl_home(root: Path, user: str = "linuxuser") -> wsl.WslHome:
     return wsl.WslHome("Ubuntu", home)
 
 
+@mock.patch.object(claude.desktop_integrity, "scan", new=bootstrap.empty_desktop_scan)
 class TestClaudeWsl(unittest.TestCase):
     def run_collect(self, root: Path, homes, windows_settings: dict | None = None):
         win_home = root / "win" / ".claude"

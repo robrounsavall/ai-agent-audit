@@ -43,6 +43,7 @@ def tool_paths(root: Path, home: Path) -> claude.paths.ToolPaths:
     )
 
 
+@mock.patch.object(claude.desktop_integrity, "scan", new=bootstrap.empty_desktop_scan)
 class TestProjectSettings(unittest.TestCase):
     def test_repo_settings_found_transcripts_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,6 +116,7 @@ class TestProjectSettings(unittest.TestCase):
         self.assertNotIn(str(home), blob)
 
 
+@mock.patch.object(claude.desktop_integrity, "scan", new=bootstrap.empty_desktop_scan)
 class TestDesktopOnly(unittest.TestCase):
     def test_desktop_without_code_home(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -27,8 +27,8 @@ if str(REPORT_DIR) not in sys.path:
 import i18n  # noqa: E402
 
 # sha256 of the default synthetic-demo briefing after _normalize().
-# Reflects the reworded access-map subtitle.
-EN_DEMO_SHA256 = "f8ee7101494ae02808065f57ea5fe0eec4bc370fce4af147bd6a5b1fba2e111f"
+# Verified against the unchanged POSIX demo output before desktop support.
+EN_DEMO_SHA256 = "a621eefb8825bdeab2d7dc2c376ea04726616d684e0c352be3b73b42074ddb3f"
 
 # English keys that have no Spanish text yet. Keep this empty.
 ES_MISSING_ALLOWED: set[str] = set()

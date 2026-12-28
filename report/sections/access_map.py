@@ -22,6 +22,7 @@ if str(_REPORT_DIR) not in sys.path:
     sys.path.insert(0, str(_REPORT_DIR))
 
 from access_map import build_access_map
+from sections.desktop_integrity import render_desktop
 
 _PILL = {
     "yes": "critical",
@@ -295,7 +296,7 @@ def render_access_map_section(envelopes: dict[str, dict]) -> str:
       </div>
       <h2 class="h2">{_esc(grid["headline"])}</h2>
       <p class="sub">What each agent on this machine or account can do, read only from the evidence envelopes. Unknown means that evidence cannot tell.</p>
-    </header>
+    </header>{render_desktop(grid.get("desktop_integrity"), compact=True)}
     <ul class="access-legend">
       <li><span class="pill critical">yes</span> recorded capability (approval: auto-approve or bypass)</li>
       <li><span class="pill medium">partial</span> limited grant, mix, or indirect signal</li>

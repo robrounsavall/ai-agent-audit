@@ -130,6 +130,11 @@ _GIT_RE = re.compile(r"\b(git|gh|hub)\b", re.I)
 _NET_CMD_RE = re.compile(r"\b(curl|wget|ssh|nc|ncat)\b", re.I)
 
 
+def _desktop_summary(env):
+    summary = env.get("summary") if isinstance(env, dict) else None
+    return summary.get("desktop_integrity") if isinstance(summary, dict) else None
+
+
 def build_access_map(envelopes: dict[str, dict]) -> dict[str, Any]:
     """Build the cross-agent access grid from collector envelopes.
 
@@ -188,6 +193,7 @@ def build_access_map(envelopes: dict[str, dict]) -> dict[str, Any]:
     shell_yes = sum(1 for row in cells.values() if row["shell"]["value"] == "yes")
     git_yes = sum(1 for row in cells.values() if row["git"]["value"] == "yes")
     return {
+        "desktop_integrity": _desktop_summary(envelopes.get("claude")),
         "rows": rows,
         "columns": [
             {"id": column_id, "label": label, "short": short}

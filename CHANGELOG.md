@@ -11,6 +11,9 @@ each collector's `__version__` and appear in the evidence envelopes.
 
 ### Added
 
+- Claude 1.7.0 checks Desktop ASAR integrity, bundle markers, LiteLoaderCC
+  plugins and configuration. English and Spanish briefings and access maps
+  show plugin privileges and metadata-only artifact checks.
 - GitHub Copilot CLI coverage in the `vscode` collector: reads
   `~/.copilot` (or `COPILOT_HOME`) `settings.json`, the older
   `config.json` layout, and `mcp-config.json` (comments and trailing

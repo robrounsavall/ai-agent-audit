@@ -143,11 +143,14 @@ def _mask_match(secret_type: str, match: re.Match[str]) -> str:
     return value
 
 
-def mask_secrets(text: str) -> str:
+def mask_secrets(text: str, *, filesystem_path: bool = False) -> str:
     if not text:
         return text
     masked = text
     for secret_type, pattern in SECRET_PATTERNS:
+        if filesystem_path and secret_type == "generic_secret":
+            # Slash-separated paths can look like a single base64 token.
+            continue
         masked = pattern.sub(
             lambda m, st=secret_type: _mask_match(st, m), masked
         )

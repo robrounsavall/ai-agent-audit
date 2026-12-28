@@ -63,6 +63,7 @@ from common import (  # noqa: E402
 )
 from run_origin import format_origin_line, load_run_origin  # noqa: E402
 from scan_diff import load_changes_envelope  # noqa: E402
+from sections.desktop_integrity import DESKTOP_CSS, render_desktop
 from sections.access_map import render_access_map_section  # noqa: E402
 from sections.accounts import render_accounts_block  # noqa: E402
 from sections.changes import render_changes_section  # noqa: E402
@@ -207,6 +208,7 @@ def _severity_class(value: Any) -> str:
 
 
 EXPOSURE_CATEGORIES = [
+    "Desktop Agent Integrity",
     "Shell Execution",
     "Network Egress",
     "Data Access",
@@ -1935,7 +1937,7 @@ def _scrub_user_slug(text: str) -> str:
     dash (C--Users-Jane-Doe-code), and Grok percent-encodes it, so a username
     with a space survives there in a different spelling.
     """
-    name = _common.USERPROFILE.name
+    name = PureWindowsPath(_common.USERPROFILE).name
     if len(name) < 3 or not re.search(r"[ ._-]", name):
         return text
     parts = [re.escape(part) for part in re.split(r"[ ._-]+", name) if part]
@@ -4425,7 +4427,16 @@ def build_html(
 
     manifest_header, manifest_attest = manifest_briefing_text(manifest_sha256(evidence_root))
 
-    css = (TEMPLATES_DIR / "briefing.css").read_text(encoding="utf-8") + "\n" + REPORT_V2_CSS
+    desktop = render_desktop(
+        _summary_dict(envelopes.get("claude")).get("desktop_integrity"),
+        display=lambda value: _card_text(value, local_links),
+        display_path=lambda value: (_common.mask_secrets(value, filesystem_path=True)
+                                    if show_secrets else _card_text(value, local_links)),
+    )
+    css = (TEMPLATES_DIR / "briefing.css").read_text(encoding="utf-8")
+    if desktop:
+        css += DESKTOP_CSS
+    css += "\n" + REPORT_V2_CSS
 
     # The changes envelope is loaded on its own. It is not in `envelopes`.
     changes_env = load_changes_envelope(evidence_root)
@@ -4675,7 +4686,7 @@ def build_html(
   {local_banner}
   {_page_tabs(empty=empty_tabs)}
   <main>
-    {_page_panel("findings", findings_intro + findings_inner, active=True)}
+    {_page_panel("findings", findings_intro + desktop + findings_inner, active=True)}
     {_page_panel("access-map", render_access_map_section(envelopes), active=False)}
     {_page_panel("changes", changes_panel, active=False)}
     {_page_panel("agents", agents_inner, active=False)}

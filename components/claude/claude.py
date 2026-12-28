@@ -34,6 +34,7 @@ try:
 except ImportError:  # pragma: no cover - non-Windows fallback
     winreg = None
 
+import desktop_integrity
 import paths
 import wsl
 from common import (
@@ -53,7 +54,7 @@ from common import (
     validate_evidence_root,
 )
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 COLLECTOR = "claude"
 
@@ -758,7 +759,8 @@ def collect(
     roots = list(repo_roots) if repo_roots is not None else default_repo_roots()
     settings_files = discover_settings(scope_filter, tp.claude_home, roots)
     desktop_config = desktop_config_path()
-    desktop_present = desktop_config.is_file()
+    user_in_scope = scope_matches(scope_filter, "user")
+    desktop_present = user_in_scope and desktop_config.is_file()
     code_home = tp.claude_home.exists()
     scanned_paths = [str(p) for _, _, p in settings_files]
     if desktop_present:
@@ -769,6 +771,10 @@ def collect(
     # A Desktop-only install has no Claude Code home. Project settings in a
     # repo also count, so a missing home does not skip the scan.
     platform_detected = code_home or desktop_present or bool(settings_files) or bool(homes)
+    desktop, integrity_findings = {}, []
+    if user_in_scope:
+        desktop, integrity_findings = desktop_integrity.scan(config_dir=tp.claude_home)
+        platform_detected |= desktop["status"] != "not_installed" or bool(desktop["device_check_artifacts"])
     envelope = make_envelope(
         COLLECTOR,
         __version__,
@@ -813,7 +819,9 @@ def collect(
                 seen_finding_ids.add(finding["id"])
                 all_findings.append(finding)
 
-    desktop_rules, desktop_findings, desktop_servers = collect_desktop_mcp(desktop_config)
+    desktop_rules, desktop_findings, desktop_servers = (
+        collect_desktop_mcp(desktop_config) if user_in_scope else ([], [], 0)
+    )
     all_rules.extend(desktop_rules)
     for finding in desktop_findings:
         if finding["id"] == "claude.config.parse_error":
@@ -885,7 +893,6 @@ def collect(
         )
 
     version = detect_claude_code_version(tp.claude_projects)
-    user_in_scope = scope_matches(scope_filter, "user")
     # The implicit auto default is a Claude Code behavior. Desktop-only
     # installs have no Claude Code home and must not be reported as auto.
     if user_in_scope and code_home and not user_mode and not auto_disabled:
@@ -980,9 +987,14 @@ def collect(
             )
         )
 
+    for finding in integrity_findings:
+        if finding["id"] not in seen_finding_ids:
+            seen_finding_ids.add(finding["id"])
+            all_findings.append(finding)
     envelope["rules"] = all_rules
     envelope["findings"] = all_findings
     envelope["summary"] = {
+        "desktop_integrity": desktop,
         "settings_files": len(settings_files),
         "rules": len(all_rules),
         "findings": len(all_findings),
