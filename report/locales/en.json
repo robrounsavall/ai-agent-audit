@@ -25,6 +25,7 @@
   "device.missing_text": "No Claude Desktop installation was found.",
   "device.unknown_text": "Some locations could not be read, so scanner presence is unknown.",
   "device.artifact": "Artifact checked",
+  "device.inside": "found inside Claude Desktop's app bundle",
   "device.found": "Found",
   "device.location": "Redacted location",
   "device.finding": "Claude Desktop device-check artifacts detected",

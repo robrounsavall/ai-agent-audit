@@ -165,3 +165,76 @@ class WorkerOnlyBriefing(unittest.TestCase):
                 self.assertIn("20.3155.2", section)
                 self.assertIn(absent, section)
                 self.assertNotIn(">" + detected + "<", section)
+                self.assertNotIn("app.asar", section)
+                self.assertNotIn("heavyWorkWorker", section)
+
+
+class BriefingWording(unittest.TestCase):
+    """app.asar stays out of clean sections and never reads as a finding of its own."""
+
+    archive_path = r"C:\Claude\app-20.3155.1\resources\app.asar"
+
+    def section(self, check, lang):
+        env = dict(collector="claude", version="1.0.0", platform_detected=True, rules=[],
+                   summary=dict(claude_device_check=check), findings=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            scan = Path(tmp)
+            (scan / "evidence").mkdir()
+            (scan / "evidence/claude.json").write_text(json.dumps(env), encoding="utf-8")
+            page = briefing.build_html(scan, customer="Example", operator="Test", lang=lang)
+        return page.split('id="claude-device-check"', 1)[1].split("</section>", 1)[0]
+
+    def archive(self, worker=False, finch=False, token=False):
+        return dict(path=self.archive_path, readable=True,
+                    indicators={"heavyWorkWorker": worker, "umber-finch": finch, "device_check_token": token})
+
+    def test_clean_runs_never_show_app_asar(self):
+        clean = [
+            dict(status="not_detected", installs=[dict(path="~/Claude/app-20.3155.2", version="20.3155.2",
+                 umber_finch_files=[], asar=self.archive(worker=True))]),
+            dict(status="not_installed", installs=[]),
+            dict(status="unreadable", installs=[dict(path="~/Claude", version="20.3155.2", state="undetermined",
+                 asar=dict(path="~/Claude/resources/app.asar", readable=False, indicators={}))],
+                 leftover_remnants=dict(status="unreadable")),
+            dict(status="not_detected", installs=[
+                dict(path="~/Claude/app-20.3155.2", version="20.3155.2"),
+                dict(path="~/Claude/app-20.3155.1", version="20.3155.1", state="superseded",
+                     artifacts=["app.asar:umber-finch"])],
+                 leftover_remnants=dict(status="present", log_hits=[
+                     dict(name="main.log", path="~/logs/main.log", markers=["umber-finch"], matches=2)])),
+        ]
+        for lang in ("en", "es"):
+            for check in clean:
+                section = self.section(check, lang)
+                self.assertNotIn("app.asar", section)
+                self.assertNotIn("heavyWorkWorker", section)
+                self.assertNotIn("Artifact checked", section)
+                self.assertNotIn("Elemento revisado", section)
+
+    def test_detected_runs_frame_hits_around_markers(self):
+        both = dict(status="detected", installs=[dict(
+            path="~/Claude/app-20.3155.1", version="20.3155.1",
+            umber_finch_files=[dict(name="umber-finch.bin", path="~/Claude/app-20.3155.1/resources/umber-finch.bin")],
+            asar=self.archive(worker=True, finch=True, token=True))])
+        marker_only = dict(status="detected", installs=[dict(
+            path="~/Claude/app-20.3155.1", version="20.3155.1", umber_finch_files=[],
+            asar=self.archive(worker=True, finch=True))])
+        for lang, phrase in (
+            ("en", "found inside Claude Desktop's app bundle"),
+            ("es", "encontrado dentro del paquete de la aplicación de Claude Desktop"),
+        ):
+            section = self.section(both, lang)
+            for name in ("umber-finch.bin", "device_check_token"):
+                self.assertIn(f"<code>{name}</code> <span>{phrase}</span>", section)
+            marker = self.section(marker_only, lang)
+            self.assertIn(f"<code>umber-finch</code> <span>{phrase}</span>", marker)
+            self.assertIn("app.asar", marker)
+            for rendered in (section, marker):
+                self.assertNotIn("(app.asar)", rendered)
+                self.assertNotIn("heavyWorkWorker", rendered)
+                # The bundle path is secondary detail in the location column only.
+                rows = rendered.split("<tr>")
+                for row in rows:
+                    cells = row.split("<td")
+                    if len(cells) > 1 and "app.asar" in cells[1]:
+                        self.fail("app.asar appears in the artifact label: " + cells[1])

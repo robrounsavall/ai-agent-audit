@@ -104,23 +104,35 @@ def render_device_check(envelopes, evidence_ctx=None):
         elif item.get("state") == "undetermined":
             older += f'<p><strong>Current version could not be determined.</strong> {version(item)}</p>'
 
-    rows = []
+    hits = []
 
-    def row(name, locations):
-        found = "yes" if locations else "unknown" if status == "unreadable" else "no"
+    def add_hit(name, locations):
         paths = "<br>".join(locations)
-        rows.append(f'<tr><td><code>{escape(name)}</code></td><td>{found}</td><td class="mono">{paths}</td></tr>')
+        hits.append(f'<tr><td><code>{escape(name)}</code> <span>found inside Claude Desktop\'s app bundle</span></td>'
+                    f'<td>yes</td><td class="mono">{paths}</td></tr>')
 
-    row("resources/umber-finch*", [
-        location(item, True) for install in installs for item in _items(install.get("umber_finch_files"))
-    ])
-    for token in ("heavyWorkWorker", "device_check_token", "umber-finch"):
+    # Only umber-finch and device_check_token count as active scanner code.
+    # heavyWorkWorker also ships in builds without the scanner, so it is never listed.
+    for install in installs:
+        for item in _items(install.get("umber_finch_files")):
+            name = _text(item.get("name"))
+            if not re.fullmatch(r"umber-finch[\w.-]*", name):
+                name = "umber-finch"
+            add_hit(name, [location(item, True)])
+    for token in ("umber-finch", "device_check_token"):
         locations = []
         for install in installs:
             archive = _dict(install.get("asar"))
             if _dict(archive.get("indicators")).get(token) is True:
                 locations.append(location(archive if _text(archive.get("path")) else install))
-        row(f"{token} (app.asar)", locations)
+        if locations:
+            add_hit(token, locations)
+    hit_table = ""
+    if hits and status == "detected":
+        hit_table = f"""<div class="table-wrap table-scroll"><table>
+      <thead><tr><th>Artifact checked</th><th>Found</th><th>Redacted location</th></tr></thead>
+      <tbody>{''.join(hits)}</tbody>
+    </table></div>"""
     traces = []
     for hit in _items(leftover.get("log_hits")):
         values = hit.get("markers")
@@ -147,10 +159,7 @@ def render_device_check(envelopes, evidence_ctx=None):
       <p class="sub"><span>{escape(sentence)}</span> {extra}</p>
       <p><span>Active scanner code</span> {_pill(status)}</p>
     </header>
-    <div class="table-wrap table-scroll"><table>
-      <thead><tr><th>Artifact checked</th><th>Found</th><th>Redacted location</th></tr></thead>
-      <tbody>{''.join(rows)}</tbody>
-    </table></div>
+    {hit_table}
     <p><span>Leftover remnants</span> {_pill(state)}</p>
     {older}
     {trace_table}

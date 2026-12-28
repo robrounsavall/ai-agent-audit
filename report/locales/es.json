@@ -25,6 +25,7 @@
   "device.missing_text": "No se encontró ninguna instalación de Claude Desktop.",
   "device.unknown_text": "No se pudieron leer algunas ubicaciones, por lo que se desconoce si el escáner está presente.",
   "device.artifact": "Elemento revisado",
+  "device.inside": "encontrado dentro del paquete de la aplicación de Claude Desktop",
   "device.found": "Encontrado",
   "device.location": "Ubicación anonimizada",
   "device.finding": "Se detectaron elementos de verificación de dispositivo de Claude Desktop",
