@@ -3,10 +3,16 @@
 import json
 import os
 import re
+import shutil
+import sqlite3
 import stat
+import struct
 import sys
 import tempfile
+import zlib
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from common import _hash_path, make_finding, redaction_disabled
@@ -388,42 +394,473 @@ def network_state_marker(path, reader):
     return result
 
 
-def cache_markers(folder, reader):
+CACHE_MARKERS = ("cai_glistening_summit", "device_check_token", "browser_report")
+LOCKED = "unreadable (locked)"
+MAX_DECODED = 64 * 1024 * 1024
+SQLITE_CACHE = re.compile(r"^sqldb[0-9]+$", re.I)
+SQLITE_SIDE = re.compile(r"^sqldb[0-9]+-(?:wal|shm|journal)$", re.I)
+SIMPLE_MAGIC = struct.pack("<Q", 0xFCFB6D1BA7725C30)
+SIMPLE_EOF = struct.pack("<Q", 0xF4FA6F45970D41D8)
+_MARKER_BYTES = re.compile(
+    rb"(?<![A-Za-z0-9_])(" + b"|".join(m.encode() for m in CACHE_MARKERS) + rb")(?![A-Za-z0-9_])")
+_MARKER_WIDE = {
+    m: re.compile(
+        rb"(?<![A-Za-z0-9_]\x00)" + re.escape(m.encode("utf-16-le")) + rb"(?![A-Za-z0-9_]\x00)")
+    for m in CACHE_MARKERS
+}
+
+
+class _CacheError(Exception):
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
+
+
+def _bytes(value):
+    if value is None:
+        return b""
+    if isinstance(value, str):
+        return value.encode("utf-8", "surrogateescape")
+    return bytes(value)
+
+
+def _file_error(exc):
+    if isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (32, 33):
+        return LOCKED
+    if isinstance(exc, sqlite3.Error):
+        text = str(exc).lower()
+        if "locked" in text or "busy" in text:
+            return LOCKED
+    return "unreadable"
+
+
+def _exact_markers(chunks):
+    found = set()
+    for chunk in chunks:
+        if not chunk:
+            continue
+        for m in _MARKER_BYTES.finditer(chunk):
+            found.add(m.group(1).decode("ascii"))
+        for name, pattern in _MARKER_WIDE.items():
+            if name.encode("utf-16-le") in chunk and pattern.search(chunk):
+                found.add(name)
+    return sorted(found)
+
+
+def _inflate(data, wbits, gzip_members=False):
+    out = bytearray()
+    while True:
+        dec = zlib.decompressobj(wbits)
+        out += dec.decompress(data, MAX_DECODED - len(out) + 1)
+        if len(out) > MAX_DECODED:
+            raise _CacheError("compressed, not inspected (size limit)")
+        if not dec.eof:
+            raise ValueError("incomplete compressed data")
+        data = dec.unused_data
+        if gzip_members and data.startswith(b"\x1f\x8b"):
+            continue
+        return bytes(out)
+
+
+def _optional_brotli():
+    try:
+        import brotli
+        return brotli
+    except (ImportError, OSError):
+        return None
+
+
+def _brotli_decode(module, data):
+    out = module.decompress(data)
+    if len(out) > MAX_DECODED:
+        raise _CacheError("compressed (brotli), not inspected (size limit)")
+    return out
+
+
+def _zstd_decode(data):
+    if sys.version_info < (3, 14):
+        raise _CacheError("compressed (zstd), not inspected")
+    try:
+        from compression import zstd
+    except ImportError:
+        raise _CacheError("compressed (zstd), not inspected") from None
+    out = bytearray()
+    while data:
+        dec = zstd.ZstdDecompressor()
+        out += dec.decompress(data, max_length=MAX_DECODED - len(out) + 1)
+        if len(out) > MAX_DECODED:
+            raise _CacheError("compressed (zstd), not inspected (size limit)")
+        if not dec.eof:
+            raise ValueError("incomplete zstd data")
+        data = dec.unused_data
+    return bytes(out)
+
+
+def _encoding(head):
+    # Chromium pickles can put a length byte immediately before a header name,
+    # so only exclude the known prefixed copy of this header.
+    for m in re.finditer(rb"content-encoding:[ \t]*([A-Za-z0-9_, \t.-]*)", head, re.I):
+        prefix = head[max(0, m.start() - 32):m.start()].lower()
+        if prefix.endswith(b"x-goog-stored-"):
+            continue
+        return m.group(1).decode("ascii", "ignore").strip().lower()
+    return ""
+
+
+def _decode_body(body, head, brotli_module):
+    if not body:
+        return b"", "inspected"
+    enc = _encoding(head)
+    layers = [x.strip() for x in enc.split(",") if x.strip() and x.strip() != "identity"]
+    if not layers and body.startswith(b"\x1f\x8b"):
+        layers = ["gzip"]
+    data = body
+    for layer in reversed(layers):
+        try:
+            if layer in ("gzip", "x-gzip"):
+                data = _inflate(data, 16 + zlib.MAX_WBITS, gzip_members=True)
+            elif layer == "deflate":
+                try:
+                    data = _inflate(data, zlib.MAX_WBITS)
+                except zlib.error:
+                    data = _inflate(data, -zlib.MAX_WBITS)
+            elif layer == "br":
+                if brotli_module is None:
+                    return None, "compressed (brotli), not inspected"
+                data = _brotli_decode(brotli_module, data)
+            elif layer == "zstd":
+                data = _zstd_decode(data)
+            else:
+                return None, "compressed (unsupported encoding), not inspected"
+        except _CacheError as exc:
+            return None, exc.status
+        except Exception:
+            label = "brotli" if layer == "br" else layer if layer in (
+                "gzip", "x-gzip", "deflate", "zstd") else "unknown"
+            return None, f"compressed ({label}), not inspected (decompression failed)"
+    return data, "inspected"
+
+
+def _entry_date(head, last_used, fallback):
+    m = re.search(
+        rb"date:[ \t]*([A-Za-z]{3}, [0-9]{1,2} [A-Za-z]{3} [0-9]{4} "
+        rb"[0-9]{2}:[0-9]{2}:[0-9]{2} GMT)", head, re.I)
+    if m:
+        try:
+            return parsedate_to_datetime(m.group(1).decode("ascii")).astimezone(
+                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "response Date"
+        except (ValueError, OverflowError, TypeError):
+            pass
+    if last_used:
+        try:
+            from datetime import timedelta
+            dt = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=int(last_used))
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "entry last_used"
+        except (ValueError, OverflowError, TypeError):
+            pass
+    return fallback, "file mtime"
+
+
+def _request_url(key):
+    text = _bytes(key).decode("utf-8", "replace")
+    # Double-keyed Chromium entries place the request URL after the site keys.
+    parts = text.split(" ")
+    for part in reversed(parts):
+        if re.match(r"https?://", part, re.I):
+            return part
+    m = re.search(r"https?://", text, re.I)
+    return text[m.start():] if m else ""
+
+
+def _sift_entry(url):
+    try:
+        p = urlsplit(url)
+        if p.scheme.lower() not in ("http", "https") or (p.hostname or "").lower() != SIFT_HOST:
+            return None
+    except ValueError:
+        return None
+    if re.fullmatch(r"/images/[^/]+\.gif", p.path):
+        kind = "beacon"
+    elif re.fullmatch(r"/js/[^/]+\.js", p.path) or p.path == "/s.js":
+        kind = "script"
+    else:
+        kind = "other"
+    count = sum(1 for part in p.query.split("&") if part and part.split("=", 1)[0])
+    return {"kind": kind, "parameter_name_count": count}
+
+
+def _new_cache_result(present):
+    return {"present": present, "status": "ok" if present else "absent",
+            "files_checked": 0, "unreadable": 0, "s_cdn_files": 0,
+            "s_cdn_beacon_files": 0, "newest_mtime": "",
+            "entries_checked": 0, "s_cdn_beacons": 0, "s_cdn_scripts": 0,
+            "s_cdn_other": 0, "s_cdn_entries": [],
+            "markers": {m: 0 for m in CACHE_MARKERS}, "marker_entries": [],
+            "not_inspected": 0, "not_inspected_entries": []}
+
+
+def _response_status(head):
+    m = re.search(rb"HTTP/[0-9.]+\s+([0-9]{3})(?![0-9])", head)
+    return int(m.group(1)) if m else None
+
+
+def _record_cache_entry(result, key, head, body, last_used, fallback, brotli_module):
+    result["entries_checked"] += 1
+    key, head, body = _bytes(key), _bytes(head), _bytes(body)
+    date, source = _entry_date(head, last_used, fallback)
+    meta = {"date": date, "date_source": source, "http_status": _response_status(head)}
+    decoded, status = _decode_body(body, head, brotli_module)
+    sift = _sift_entry(_request_url(key))
+    if sift:
+        count_key = {"beacon": "s_cdn_beacons", "script": "s_cdn_scripts",
+                     "other": "s_cdn_other"}[sift["kind"]]
+        result[count_key] += 1
+        result["s_cdn_entries"].append({
+            "kind": sift["kind"], **meta,
+            "parameter_name_count": sift["parameter_name_count"],
+            "body_status": status,
+        })
+    if decoded is None:
+        result["not_inspected"] += 1
+        result["not_inspected_entries"].append({**meta, "status": status})
+    markers = _exact_markers([key, head, decoded or b""])
+    if markers:
+        for marker in markers:
+            result["markers"][marker] += 1
+        result["marker_entries"].append({"markers": markers, **meta})
+    return sift
+
+
+def _signature(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if _link(info) or not stat.S_ISREG(info.st_mode):
+        raise _CacheError("unreadable")
+    if info.st_size > MAX_FILE:
+        raise _CacheError("unreadable (size limit)")
+    return info.st_size, info.st_mtime_ns
+
+
+def _sqlite_cache(path, result, fallback, brotli_module):
+    sources = [path, Path(str(path) + "-wal"), Path(str(path) + "-journal")]
+    temp = Path(tempfile.mkdtemp(prefix="aiscan-web-visibility-"))
+    con = None
+    local = _new_cache_result(True)
+    try:
+        before = [_signature(p) for p in sources]
+        for source, signature in zip(sources, before):
+            if signature is None:
+                continue
+            target = temp / source.name
+            with open(source, "rb") as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+        if before != [_signature(p) for p in sources]:
+            raise _CacheError("unreadable (changed during scan)")
+        if before[0] is None:
+            raise _CacheError("unreadable")
+        copied = temp / path.name
+        # The copy may need to recover a hot journal; the original is never opened by SQLite.
+        journal = Path(str(copied) + "-journal")
+        mode = "rw" if journal.exists() and journal.stat().st_size else "ro"
+        con = sqlite3.connect(copied.as_uri() + "?mode=" + mode, uri=True, timeout=0)
+        con.text_factory = bytes
+        if mode == "ro":
+            con.execute("PRAGMA query_only=ON")
+        con.execute("PRAGMA trusted_schema=OFF")
+        blobs = iter(con.execute("SELECT res_id, blob FROM blobs ORDER BY res_id, start"))
+        current = next(blobs, None)
+
+        def body_for(res_id):
+            nonlocal current
+            parts = []
+            while current is not None and current[0] is not None and current[0] < res_id:
+                current = next(blobs, None)
+            while current is not None and current[0] == res_id:
+                parts.append(_bytes(current[1]))
+                current = next(blobs, None)
+            return b"".join(parts)
+
+        # Use a separate cursor so both queries can be read incrementally.
+        for res_id, last_used, key, head in con.execute(
+                "SELECT res_id, last_used, cache_key, head FROM resources ORDER BY res_id"):
+            _record_cache_entry(local, key, head, body_for(res_id), last_used,
+                                fallback, brotli_module)
+    except (OSError, sqlite3.Error) as exc:
+        raise _CacheError(_file_error(exc)) from None
+    except TypeError:
+        raise _CacheError("unreadable") from None
+    finally:
+        if con is not None:
+            con.close()
+        shutil.rmtree(temp, ignore_errors=True)
+    _merge_cache(result, local)
+
+
+def _merge_cache(result, local):
+    for key, value in local.items():
+        if key in ("present", "status", "files_checked", "unreadable", "s_cdn_files",
+                   "s_cdn_beacon_files", "newest_mtime"):
+            continue
+        if isinstance(value, list):
+            result[key].extend(value)
+        elif isinstance(value, dict):
+            for name, count in value.items():
+                result[key][name] += count
+        elif isinstance(value, int):
+            result[key] += value
+
+
+def _simple_cache(data):
+    if len(data) < 24 or not data.startswith(SIMPLE_MAGIC):
+        return None
+    _, key_len = struct.unpack_from("<II", data, 8)
+    start = 24 + key_len
+    if start > len(data):
+        return None
+    key = data[24:start]
+    end = data.find(SIMPLE_EOF, start)
+    if end < 0 or end + 24 > len(data):
+        return None
+    flags = struct.unpack_from("<I", data, end + 8)[0]
+    head_start = end + 24 + (32 if flags & 2 else 0)
+    final = data.rfind(SIMPLE_EOF)
+    if final < head_start:
+        final = len(data)
+    return key, data[head_start:final], data[start:end]
+
+
+def _generic_cache(data, result, fallback, brotli_module):
+    low = data.lower()
+    have_sift = SIFT_HOST.encode() in low
+    # Block-file caches can contain compressed bodies without a separate key file.
+    if re.search(rb"content-encoding:[ \t]*(?:br|gzip|deflate)\b", low):
+        result["not_inspected"] += 1
+        result["not_inspected_entries"].append({
+            "date": fallback, "date_source": "file mtime",
+            "http_status": _response_status(data),
+            "status": ("compressed (brotli), not inspected"
+                       if brotli_module is None and re.search(rb"content-encoding:[ \t]*br\b", low)
+                       else "compressed, not inspected (unrecognized cache format)"),
+        })
+    if have_sift:
+        seen = set()
+        for m in re.finditer(
+                rb"https?://s-cdn\.anthropic\.com(?![A-Za-z0-9.-])[^\x00-\x20\x7f-\xff\"'<>]*",
+                data, re.I):
+            raw = m.group(0)
+            if raw in seen:
+                continue
+            seen.add(raw)
+            sift = _sift_entry(raw.decode("ascii"))
+            if sift:
+                count_key = {"beacon": "s_cdn_beacons", "script": "s_cdn_scripts",
+                             "other": "s_cdn_other"}[sift["kind"]]
+                result[count_key] += 1
+                date, source = _entry_date(data, None, fallback)
+                result["s_cdn_entries"].append({
+                    "kind": sift["kind"], "date": date, "date_source": source,
+                    "http_status": _response_status(data),
+                    "parameter_name_count": sift["parameter_name_count"],
+                })
+    markers = _exact_markers([data])
+    if markers:
+        for marker in markers:
+            result["markers"][marker] += 1
+        date, source = _entry_date(data, None, fallback)
+        result["marker_entries"].append({
+            "markers": markers, "date": date, "date_source": source,
+            "http_status": _response_status(data)})
+
+
+def _read_cache_file(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError as exc:
+        raise _CacheError(_file_error(exc)) from None
+
+
+def cache_markers(folder, reader=None):
     folder = Path(folder)
-    result = {"present": folder.is_dir(), "files_checked": 0, "unreadable": 0,
-              "s_cdn_files": 0, "s_cdn_beacon_files": 0, "newest_mtime": ""}
+    result = _new_cache_result(folder.is_dir())
     if not folder.is_dir():
         return result
+    errors = []
     candidates = []
     for sub in (folder / "Cache_Data", folder):
         if sub.is_dir():
             try:
-                candidates.extend(p for p in sub.iterdir() if p.is_file())
-            except OSError:
+                candidates.extend(p for p in sub.iterdir() if p.is_file() and not p.is_symlink())
+            except OSError as exc:
                 result["unreadable"] += 1
+                errors.append(_file_error(exc))
+    candidates.sort(key=lambda p: (0 if SQLITE_CACHE.fullmatch(p.name) else 1, str(p)))
+    brotli_module = _optional_brotli()
+
+    def failed(status):
+        result["unreadable"] += 1
+        errors.append(status)
+
+    selected = [p for p in candidates
+                if p.name.lower() not in LOCK_NAMES
+                and not p.name.lower().startswith("cookies")
+                and not SQLITE_SIDE.fullmatch(p.name)]
+    if len(selected) > MAX_FILES:
+        errors.append("partial (file limit)")
     seen = set()
-    for path in candidates[:MAX_FILES]:
-        if path in seen or path.name.lower() in LOCK_NAMES or path.name.lower().startswith("cookies"):
+    for path in selected[:MAX_FILES]:
+        if path in seen:
             continue
         seen.add(path)
         try:
-            if path.stat().st_size > MAX_FILE:
+            info = path.stat()
+            if info.st_size > MAX_FILE:
+                failed("unreadable (size limit)")
                 continue
-        except OSError:
+            fallback = _iso(info.st_mtime)
+            if SQLITE_CACHE.fullmatch(path.name):
+                before = len(result["s_cdn_entries"])
+                before_beacons = result["s_cdn_beacons"]
+                _sqlite_cache(path, result, fallback, brotli_module)
+                sift = len(result["s_cdn_entries"]) > before
+                beacon = result["s_cdn_beacons"] > before_beacons
+            else:
+                data = _read_cache_file(path)
+                parsed = _simple_cache(data)
+                if parsed is not None:
+                    key, head, body = parsed
+                    entry = _record_cache_entry(result, key, head, body, None,
+                                                fallback, brotli_module)
+                    sift = entry is not None
+                    beacon = bool(entry and entry["kind"] == "beacon")
+                else:
+                    _generic_cache(data, result, fallback, brotli_module)
+                    low = data.lower()
+                    sift = SIFT_HOST.encode() in low
+                    beacon = bool(re.search(rb"s-cdn\.anthropic\.com/images/", low))
+        except _CacheError as exc:
+            failed(exc.status)
             continue
-        data, _ = reader.read(path)
-        if data is None:
-            result["unreadable"] += 1
+        except OSError as exc:
+            failed(_file_error(exc))
             continue
         result["files_checked"] += 1
-        low = data.lower()
-        if SIFT_HOST.encode() in low:
+        if sift:
             result["s_cdn_files"] += 1
-            if re.search(rb"s-cdn\.anthropic\.com/images/", low):
+            if beacon:
                 result["s_cdn_beacon_files"] += 1
-            m = _iso(path.stat().st_mtime)
-            if m > result["newest_mtime"]:
-                result["newest_mtime"] = m
+            if fallback > result["newest_mtime"]:
+                result["newest_mtime"] = fallback
+    if LOCKED in errors:
+        result["status"] = LOCKED
+    elif errors:
+        result["status"] = errors[0] if len(set(errors)) == 1 else "partial"
+    elif result["not_inspected"]:
+        result["status"] = "partial"
+    result["s_cdn_entries"].sort(key=lambda e: e["date"])
+    result["marker_entries"].sort(key=lambda e: e["date"])
     return result
 
 
@@ -580,15 +1017,30 @@ def scan_web_visibility(*, platform=None, env=None, home=None, include_browsers=
                 evidence_count=len(hits) + len(idb),
                 sample_redacted=", ".join(sorted({h["key"] for h in hits})) or "IndexedDB marker",
             ))
-        net = entry["network_state"]
         cache = entry["cache"]
+        if cache.get("marker_entries"):
+            markers = cache["marker_entries"]
+            findings.append(make_finding(
+                "claude.web_visibility.cache_markers", "info", "Cross-Agent Visibility",
+                "Claude Desktop cache holds Glistening Summit or device-check markers",
+                evidence_count=len(markers),
+                first_seen=markers[0]["date"], last_seen=markers[-1]["date"],
+                sample_redacted=", ".join(sorted({m for e in markers for m in e["markers"]})),
+            ))
+        if cache.get("status") == LOCKED:
+            findings.append(make_finding(
+                "claude.web_visibility.cache_locked", "info", "Cross-Agent Visibility",
+                "Claude Desktop cache is unreadable (locked); close Claude Desktop and scan again",
+                sample_redacted=LOCKED,
+            ))
+        net = entry["network_state"]
         if net.get("s_cdn_listed") or cache.get("s_cdn_files"):
             findings.append(make_finding(
                 "claude.web_visibility.sift_host", "info", "Cross-Agent Visibility",
                 "Claude Desktop contacted s-cdn.anthropic.com, the host that serves the Sift script",
                 sample_redacted=", ".join(x for x in (
                     "Network Persistent State" if net.get("s_cdn_listed") else "",
-                    f"cache files: {cache.get('s_cdn_files')}" if cache.get("s_cdn_files") else "",
+                    f"cache files: {cache.get('s_cdn_files')}, beacons: {cache.get('s_cdn_beacons', 0)}, scripts: {cache.get('s_cdn_scripts', 0)}" if cache.get("s_cdn_files") else "",
                 ) if x),
             ))
     for profile in browsers["profiles"]:
@@ -608,6 +1060,7 @@ def scan_web_visibility(*, platform=None, env=None, home=None, include_browsers=
         "desktop": desktop,
         "browsers": browsers,
         "limits": [
+            "Cached markers show that code or data was stored, not that a device check ran or sent a report.",
             "Key names and file times only; stored values are never recorded.",
             "A storage key shows the claude.ai page stored it, not that a report was sent.",
             "s-cdn.anthropic.com in network state shows the host was contacted, not what was sent.",
