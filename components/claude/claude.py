@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -306,7 +307,79 @@ def _version_tuple(value: str) -> tuple[int, ...]:
     return tuple(int(p) for p in match.group(0).split(".")) if match else ()
 
 
-def detect_claude_code_version(claude_projects: Path) -> str:
+_NATIVE_VERSION_NAME_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_VERSION_OUTPUT_RE = re.compile(r"(\d+\.\d+\.\d+)")
+
+
+def _native_launcher_candidates(claude_home: Path) -> list[Path]:
+    """Native-install launchers that belong to the user who owns claude_home.
+
+    The native installer puts a launcher in <user home>/.local/bin on Linux,
+    macOS and Windows (claude, claude.exe or claude.cmd). Only the default
+    <user home>/.claude layout is mapped, so an overridden Claude home never
+    picks up an unrelated install.
+    """
+    if claude_home.name != ".claude":
+        return []
+    bin_dir = claude_home.parent / ".local" / "bin"
+    return [bin_dir / name for name in ("claude", "claude.exe", "claude.cmd")]
+
+
+def _version_from_versions_path(target: Path, claude_home: Path) -> str:
+    """Version folder name when target sits in <user home>/.local/share/claude/versions."""
+    versions_dir = claude_home.parent / ".local" / "share" / "claude" / "versions"
+    for candidate in (target, *target.parents):
+        if candidate.parent == versions_dir and _NATIVE_VERSION_NAME_RE.match(candidate.name):
+            return candidate.name
+        if candidate == versions_dir:
+            break
+    return ""
+
+
+def installed_claude_code_version(claude_home: Path) -> str:
+    """Installed Claude Code version from the native launcher, or "".
+
+    Reads the launcher symlink target first (no process is started). When the
+    target is not a native versions folder, runs `<launcher> --version` with a
+    short timeout and reads the version number from its output.
+    """
+    for launcher in _native_launcher_candidates(claude_home):
+        try:
+            if not launcher.exists():
+                continue
+            target = launcher.resolve()
+        except OSError:
+            continue
+        version = _version_from_versions_path(target, claude_home)
+        if version:
+            return version
+        try:
+            proc = subprocess.run(
+                [str(launcher), "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        match = _VERSION_OUTPUT_RE.search((proc.stdout or "") + " " + (proc.stderr or ""))
+        if match:
+            return match.group(1)
+    return ""
+
+
+def detect_claude_code_version(claude_projects: Path, claude_home: Path | None = None) -> str:
+    """Installed native Claude Code version, else the newest transcript version, or ""."""
+    if claude_home is not None:
+        installed = installed_claude_code_version(claude_home)
+        if installed:
+            return installed
+    return transcript_claude_code_version(claude_projects)
+
+
+def transcript_claude_code_version(claude_projects: Path) -> str:
     """Highest Claude Code version recorded in the newest transcripts, or ""."""
     try:
         files = sorted(
@@ -725,7 +798,7 @@ def collect_wsl_home(
 
     projects = home.claude_home / "projects"
     sessions, last = transcript_stats(projects)
-    version = detect_claude_code_version(projects)
+    version = detect_claude_code_version(projects, home.claude_home)
     if not user_scope:
         mode_label = "not scanned (scope)"
     elif mode:
@@ -912,7 +985,7 @@ def collect(
             "auto disabled by permissions.disableAutoMode",
         )
 
-    version = detect_claude_code_version(tp.claude_projects)
+    version = detect_claude_code_version(tp.claude_projects, tp.claude_home)
     user_in_scope = scope_matches(scope_filter, "user")
     # The implicit auto default is a Claude Code behavior. Desktop-only
     # installs have no Claude Code home and must not be reported as auto.
