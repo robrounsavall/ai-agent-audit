@@ -307,6 +307,11 @@ def _version_tuple(value: str) -> tuple[int, ...]:
     return tuple(int(p) for p in match.group(0).split(".")) if match else ()
 
 
+def _same_path(a: Path, b: Path) -> bool:
+    """Path equality that ignores case on Windows, where resolve() can change it."""
+    return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
 _NATIVE_VERSION_NAME_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _VERSION_OUTPUT_RE = re.compile(r"(\d+\.\d+\.\d+)")
 
@@ -327,13 +332,32 @@ def _native_launcher_candidates(claude_home: Path) -> list[Path]:
 
 def _version_from_versions_path(target: Path, claude_home: Path) -> str:
     """Version folder name when target sits in <user home>/.local/share/claude/versions."""
-    versions_dir = claude_home.parent / ".local" / "share" / "claude" / "versions"
+    try:
+        versions_dir = (claude_home.parent / ".local" / "share" / "claude" / "versions").resolve()
+    except OSError:
+        return ""
     for candidate in (target, *target.parents):
-        if candidate.parent == versions_dir and _NATIVE_VERSION_NAME_RE.match(candidate.name):
+        if _same_path(candidate.parent, versions_dir) and _NATIVE_VERSION_NAME_RE.match(candidate.name):
             return candidate.name
-        if candidate == versions_dir:
+        if _same_path(candidate, versions_dir):
             break
     return ""
+
+
+def _version_from_link_text(launcher: Path, claude_home: Path) -> str:
+    """Version from the stored symlink text, used when resolve() does not help."""
+    try:
+        if not launcher.is_symlink():
+            return ""
+        raw = Path(os.readlink(launcher))
+    except OSError:
+        return ""
+    target = raw if raw.is_absolute() else launcher.parent / raw
+    try:
+        target = Path(os.path.normpath(str(target)))
+    except (OSError, ValueError):
+        return ""
+    return _version_from_versions_path(target, claude_home)
 
 
 def installed_claude_code_version(claude_home: Path) -> str:
@@ -351,6 +375,8 @@ def installed_claude_code_version(claude_home: Path) -> str:
         except OSError:
             continue
         version = _version_from_versions_path(target, claude_home)
+        if not version:
+            version = _version_from_link_text(launcher, claude_home)
         if version:
             return version
         try:
