@@ -182,6 +182,22 @@ def render_web_tracking(envelopes, evidence_ctx=None):
             versions.append(version)
     version_html = ", ".join(code(v) for v in versions) if versions else _span("Version unknown")
 
+    hint_brotli = False
+    hint_zstd = False
+    for _, entry in sources:
+        for item in _l(_d(entry.get("cache")).get("not_inspected_entries")):
+            state = item.get("status")
+            if state == "compressed (brotli), not inspected":
+                hint_brotli = True
+            elif state in ("compressed (zstd), not inspected", "compressed (dcz), not inspected"):
+                hint_zstd = True
+    hints = ""
+    if hint_brotli:
+        hints += (f'<p>{_span("To read Brotli-compressed cache entries, run")}'
+                  f' <code>python -m pip install --user brotli</code></p>')
+    if hint_zstd:
+        hints += (f'<p>{_span("To read zstd and dictionary-compressed (dcz) cache entries, upgrade to Python 3.14 or newer.")}</p>')
+
     partial = any(counts.values())
     coverage = ""
     if partial:
@@ -199,7 +215,7 @@ def render_web_tracking(envelopes, evidence_ctx=None):
             locked_note = _span("The number of entries in locked cache files is unknown.")
             locked_note = f"<p>{locked_note} {_span('Close Claude Desktop and scan again to read these files.')}</p>"
         coverage = (f'<div class="surface-note"><p><strong>This cache check is partial.</strong></p>'
-                    f'<ul>{items}</ul>{locked_note}</div>')
+                    f'<ul>{items}</ul>{locked_note}{hints}</div>')
 
     table = ""
     if body:

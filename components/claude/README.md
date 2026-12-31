@@ -6,7 +6,7 @@ Inventories Claude Code permission settings, MCP servers, and bypass modes from 
 |---|---|
 | Evidence | `evidence/claude.json` |
 | In `aiscan all` | yes |
-| Deps | stdlib only |
+| Deps | stdlib only by default; optional Brotli package and Python 3.14+ for some compressed web cache entries (see [Prerequisites](../../README.md#prerequisites)) |
 
 ## Claude Desktop device checks
 

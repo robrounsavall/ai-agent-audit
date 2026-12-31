@@ -190,9 +190,9 @@ for item in "${collectors[@]}"; do
     [[ $agent_mode == yes ]] || echo "Running $item..."
     code=0
     if [[ $agent_mode == yes ]]; then
-        "$python_bin" "$repo/components/$module/$module.py" "${args[@]}" >/dev/null 2>&1 || code=$?
+        AISCAN_CONSOLE_LANG="$lang" "$python_bin" "$repo/components/$module/$module.py" "${args[@]}" >/dev/null 2>&1 || code=$?
     else
-        "$python_bin" "$repo/components/$module/$module.py" "${args[@]}" || code=$?
+        AISCAN_CONSOLE_LANG="$lang" "$python_bin" "$repo/components/$module/$module.py" "${args[@]}" || code=$?
     fi
     evidence="$out/evidence/$item.json"
     has=0

@@ -172,6 +172,32 @@ class TimelineBriefing(unittest.TestCase):
         self.assertIn("Chrome", section)
         self.assertNotIn("This cache check is partial.", section)
 
+    def test_compression_hints(self):
+        web = fixture()
+        cache = web["desktop"][0]["cache"]
+        cache["not_inspected_entries"] = [
+            {"status": "compressed (brotli), not inspected"},
+            {"status": "compressed (dcz), not inspected", "encoding": "dcz"},
+            {"status": "compressed (zstd), not inspected"},
+        ]
+        cache["not_inspected"] = 3
+        en = self.section(web)
+        self.assertEqual(en.count("python -m pip install --user brotli"), 1)
+        self.assertEqual(en.count("upgrade to Python 3.14 or newer."), 1)
+        es = self.section(web, lang="es")
+        self.assertIn("Para leer las entradas de caché comprimidas con Brotli, ejecute", es)
+        self.assertIn("actualice a Python 3.14 o posterior.", es)
+        self.assertIn("python -m pip install --user brotli", es)
+
+        cache["not_inspected_entries"] = [
+            {"status": "compressed (dcz), dictionary not found", "encoding": "dcz"},
+            {"status": "compressed (gzip), not inspected (decompression failed)"},
+        ]
+        cache["not_inspected"] = 2
+        other = self.section(web)
+        self.assertNotIn("pip install --user brotli", other)
+        self.assertNotIn("upgrade to Python 3.14", other)
+
 
 if __name__ == "__main__":
     unittest.main()

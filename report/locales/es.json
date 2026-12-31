@@ -958,5 +958,7 @@
   "webtracking.explain1": "Las fechas de la caché corresponden a descargas o solicitudes.",
   "webtracking.explain2": "Encontrar código descargado de Glistening Summit no demuestra que se haya ejecutado.",
   "webtracking.explain3": "La caché solo conserva algunas solicitudes, por lo que la cronología puede estar incompleta.",
-  "webtracking.explain4": "Las horas se muestran en la zona horaria local del equipo que genera este informe."
+  "webtracking.explain4": "Las horas se muestran en la zona horaria local del equipo que genera este informe.",
+  "webtracking.brotli_hint": "Para leer las entradas de caché comprimidas con Brotli, ejecute",
+  "webtracking.zstd_hint": "Para leer las entradas de caché zstd y las comprimidas con diccionario (dcz), actualice a Python 3.14 o posterior."
 }

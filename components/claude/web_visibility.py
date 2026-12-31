@@ -1094,6 +1094,37 @@ def _profiles(root):
         return []
 
 
+BROTLI_HINT = "To read Brotli-compressed cache entries, run python -m pip install --user brotli"
+ZSTD_HINT = "To read zstd and dictionary-compressed (dcz) cache entries, upgrade to Python 3.14 or newer."
+BROTLI_HINT_ES = "Para leer las entradas de caché comprimidas con Brotli, ejecute python -m pip install --user brotli"
+ZSTD_HINT_ES = "Para leer las entradas de caché zstd y las comprimidas con diccionario (dcz), actualice a Python 3.14 o posterior."
+
+
+def compression_hints(caches):
+    brotli = False
+    zstd = False
+    for cache in caches:
+        if not isinstance(cache, dict):
+            continue
+        entries = cache.get("not_inspected_entries")
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            state = item.get("status")
+            if state == "compressed (brotli), not inspected":
+                brotli = True
+            elif state in ("compressed (zstd), not inspected", "compressed (dcz), not inspected"):
+                zstd = True
+    hints = []
+    if brotli:
+        hints.append({"en": BROTLI_HINT, "es": BROTLI_HINT_ES})
+    if zstd:
+        hints.append({"en": ZSTD_HINT, "es": ZSTD_HINT_ES})
+    return hints
+
+
 def scan_web_visibility(*, platform=None, env=None, home=None, include_browsers=False):
     platform = (platform or sys.platform).lower()
     env = os.environ if env is None else env
@@ -1236,4 +1267,9 @@ def scan_web_visibility(*, platform=None, env=None, home=None, include_browsers=
             "Cache entries can be absent even when requests were sent.",
         ],
     }
+    caches = [e.get("cache", {}) for e in desktop]
+    caches += [e.get("cache", {}) for e in browsers["profiles"]]
+    hints = compression_hints(caches)
+    if hints:
+        summary["compression_hints"] = hints
     return summary, findings

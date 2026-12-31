@@ -894,5 +894,7 @@
   "webtracking.explain1": "Cache dates are download or request times.",
   "webtracking.explain2": "Finding downloaded Glistening Summit code does not show that it ran.",
   "webtracking.explain3": "The cache keeps only some requests, so the timeline may be incomplete.",
-  "webtracking.explain4": "Times are shown in the local time zone of the computer that builds this briefing."
+  "webtracking.explain4": "Times are shown in the local time zone of the computer that builds this briefing.",
+  "webtracking.brotli_hint": "To read Brotli-compressed cache entries, run",
+  "webtracking.zstd_hint": "To read zstd and dictionary-compressed (dcz) cache entries, upgrade to Python 3.14 or newer."
 }

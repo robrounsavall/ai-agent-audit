@@ -1076,6 +1076,11 @@ def main() -> None:
         repo_roots = default_repo_roots()
 
     envelope = collect(args.scope, tp, repo_roots=repo_roots, wsl_homes=wsl.claude_homes())
+    web = (envelope.get("summary") or {}).get("claude_web_visibility") or {}
+    language = "es" if os.environ.get("AISCAN_CONSOLE_LANG") == "es" else "en"
+    for hint in web.get("compression_hints") or []:
+        if isinstance(hint, dict) and hint.get("en"):
+            print(hint.get(language) or hint["en"], file=sys.stderr)
     if not envelope["platform_detected"]:
         finish_collector(envelope, evidence_root, dry_run=args.dry_run)
         sys.exit(2)

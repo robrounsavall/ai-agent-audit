@@ -28,7 +28,7 @@ gaps. See [docs/report-v2.md](docs/report-v2.md).
 ### macOS and Linux
 
 From a checkout of this branch, use Bash and Python 3.11 or newer.
-No pip install is needed.
+aiscan runs without a pip install. See [Prerequisites](#prerequisites) for the optional extras used to read compressed Claude cache entries.
 
 ```bash
 ./aiscan.sh all --briefing
@@ -170,8 +170,8 @@ teams have no inventory of any of it. aiscan answers the first question:
   samples. Those samples and rule strings are masked only when you pass
   `-Redact` (or set `AISCAN_REDACT=1`). The field names and the contract are
   in [SCHEMA.md](SCHEMA.md). `-Redact` does not clean `raw/`.
-- Pure stdlib Python: every collector runs on stock Python 3.11+ with no
-  pip install. Small enough to audit before you run it.
+- Stdlib Python: every collector runs on stock Python 3.11+ with no
+  pip install, with [optional extras](#prerequisites) for some compressed Claude cache entries. Small enough to audit before you run it.
 
 ## What it collects
 
@@ -205,7 +205,19 @@ Required:
 `aiscan.ps1` checks `python` before it scans and stops if that Python is
 older than 3.11.
 
-Every collector runs on that alone: pure stdlib, no pip install.
+Every collector runs on that alone, using the Python standard library, with no pip install required.
+
+**Optional extras for the Claude web cache check.** The cache check in
+[components/claude/web_visibility.py](components/claude/web_visibility.py)
+can read more compressed entries with:
+
+- the `brotli` package (`pip install brotli`), needed to read Brotli-compressed
+  claude.ai JavaScript, which is where most Glistening Summit markers are;
+- Python 3.14 or newer, needed for zstd and dictionary-compressed (dcz) entries.
+
+Without them, those entries are reported as "not inspected". The Sift beacon
+and network state checks need neither. The rest of aiscan uses only the Python
+standard library.
 
 **`secrets-scan` needs a secret scanner.** It shells out to the first one it
 finds: [Betterleaks](https://github.com/betterleaks/betterleaks)
