@@ -1,5 +1,6 @@
 """Read-only visibility for claude.ai web storage keys and Sift host markers."""
 
+import hashlib
 import json
 import os
 import re
@@ -507,7 +508,84 @@ def _encoding(head):
     return ""
 
 
-def _decode_body(body, head, brotli_module):
+DCZ_MAGIC = bytes.fromhex("5e2a4d1820000000")
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+MAX_DICTIONARY_BYTES = 128 * 1024 * 1024
+MAX_DICTIONARIES = 256 * 1024 * 1024
+
+
+def _zstd_module():
+    if sys.version_info < (3, 14):
+        return None
+    try:
+        from compression import zstd
+        return zstd
+    except ImportError:
+        return None
+
+
+def _zstd_with_dictionary(data, dictionary):
+    module = _zstd_module()
+    if module is None:
+        raise _CacheError("compressed (dcz), not inspected")
+    zdict = module.ZstdDict(dictionary, is_raw=True)
+    out = bytearray()
+    while data:
+        dec = module.ZstdDecompressor(zstd_dict=zdict)
+        out += dec.decompress(data, max_length=MAX_DECODED - len(out) + 1)
+        if len(out) > MAX_DECODED:
+            raise _CacheError("compressed (dcz), not inspected (size limit)")
+        if not dec.eof:
+            raise ValueError("incomplete zstd data")
+        data = dec.unused_data
+    return bytes(out)
+
+
+def _decode_dcz(body, dictionaries, stats):
+    if body.startswith(DCZ_MAGIC):
+        if len(body) < 40:
+            stats["failed"] += 1
+            return None, "compressed (dcz), not inspected (decompression failed)"
+        digest = body[8:40]
+        frame = body[40:]
+        if _zstd_module() is None:
+            stats["not_inspected"] += 1
+            return None, "compressed (dcz), not inspected"
+        dictionary = dictionaries.get(digest) if dictionaries else None
+        if dictionary is None:
+            stats["dictionary_missing"] += 1
+            return None, "compressed (dcz), dictionary not found"
+        try:
+            out = _zstd_with_dictionary(frame, dictionary)
+        except _CacheError as exc:
+            stats["failed"] += 1
+            return None, exc.status
+        except Exception:
+            stats["failed"] += 1
+            return None, "compressed (dcz), not inspected (decompression failed)"
+        stats["inspected"] += 1
+        return out, "inspected"
+    # Chromium can store a dcz response after decoding it, either as plain
+    # bytes or recompressed with ordinary zstd and without the dictionary header.
+    if body.startswith(ZSTD_MAGIC):
+        if _zstd_module() is None:
+            stats["not_inspected"] += 1
+            return None, "compressed (dcz), not inspected"
+        try:
+            out = _zstd_decode(body)
+        except _CacheError as exc:
+            stats["failed"] += 1
+            return None, exc.status
+        except Exception:
+            stats["failed"] += 1
+            return None, "compressed (dcz), not inspected (decompression failed)"
+        stats["inspected"] += 1
+        return out, "inspected"
+    stats["inspected"] += 1
+    return body, "inspected"
+
+
+def _decode_body(body, head, brotli_module, dictionaries=None, dcz_stats=None):
     if not body:
         return b"", "inspected"
     enc = _encoding(head)
@@ -530,6 +608,12 @@ def _decode_body(body, head, brotli_module):
                 data = _brotli_decode(brotli_module, data)
             elif layer == "zstd":
                 data = _zstd_decode(data)
+            elif layer == "dcz":
+                stats = dcz_stats if dcz_stats is not None else {
+                    "inspected": 0, "dictionary_missing": 0, "failed": 0, "not_inspected": 0}
+                data, status = _decode_dcz(data, dictionaries or {}, stats)
+                if data is None:
+                    return None, status
             else:
                 return None, "compressed (unsupported encoding), not inspected"
         except _CacheError as exc:
@@ -596,7 +680,8 @@ def _new_cache_result(present):
             "entries_checked": 0, "s_cdn_beacons": 0, "s_cdn_scripts": 0,
             "s_cdn_other": 0, "s_cdn_entries": [],
             "markers": {m: 0 for m in CACHE_MARKERS}, "marker_entries": [],
-            "not_inspected": 0, "not_inspected_entries": []}
+            "not_inspected": 0, "not_inspected_entries": [],
+            "dcz": {"inspected": 0, "dictionary_missing": 0, "failed": 0, "not_inspected": 0}}
 
 
 def _response_status(head):
@@ -621,12 +706,12 @@ def _safe_sift_path(url, kind):
     return ""
 
 
-def _record_cache_entry(result, key, head, body, last_used, fallback, brotli_module):
+def _record_cache_entry(result, key, head, body, last_used, fallback, brotli_module, dictionaries=None):
     result["entries_checked"] += 1
     key, head, body = _bytes(key), _bytes(head), _bytes(body)
     date, source = _entry_date(head, last_used, fallback)
     meta = {"date": date, "date_source": source, "http_status": _response_status(head)}
-    decoded, status = _decode_body(body, head, brotli_module)
+    decoded, status = _decode_body(body, head, brotli_module, dictionaries, result["dcz"])
     url = _request_url(key)
     sift = _sift_entry(url)
     if sift:
@@ -665,7 +750,7 @@ def _signature(path):
     return info.st_size, info.st_mtime_ns
 
 
-def _sqlite_cache(path, result, fallback, brotli_module):
+def _sqlite_cache(path, result, fallback, brotli_module, shared_dictionaries=None):
     sources = [path, Path(str(path) + "-wal"), Path(str(path) + "-journal")]
     temp = Path(tempfile.mkdtemp(prefix="aiscan-web-visibility-"))
     con = None
@@ -691,24 +776,23 @@ def _sqlite_cache(path, result, fallback, brotli_module):
         if mode == "ro":
             con.execute("PRAGMA query_only=ON")
         con.execute("PRAGMA trusted_schema=OFF")
-        blobs = iter(con.execute("SELECT res_id, blob FROM blobs ORDER BY res_id, start"))
-        current = next(blobs, None)
-
-        def body_for(res_id):
-            nonlocal current
-            parts = []
-            while current is not None and current[0] is not None and current[0] < res_id:
-                current = next(blobs, None)
-            while current is not None and current[0] == res_id:
-                parts.append(_bytes(current[1]))
-                current = next(blobs, None)
-            return b"".join(parts)
-
-        # Use a separate cursor so both queries can be read incrementally.
+        blobs = {}
+        for res_id, blob in con.execute("SELECT res_id, blob FROM blobs ORDER BY res_id, start"):
+            blobs.setdefault(res_id, []).append(_bytes(blob))
+        rows = []
         for res_id, last_used, key, head in con.execute(
                 "SELECT res_id, last_used, cache_key, head FROM resources ORDER BY res_id"):
-            _record_cache_entry(local, key, head, body_for(res_id), last_used,
-                                fallback, brotli_module)
+            rows.append((last_used, key, head, b"".join(blobs.get(res_id, []))))
+        dictionaries = shared_dictionaries if shared_dictionaries is not None else {}
+        for last_used, key, head, body in rows:
+            layers = [x.strip() for x in _encoding(_bytes(head)).split(",") if x.strip()]
+            if "dcz" in layers or "dcb" in layers:
+                continue
+            decoded, _status = _decode_body(body, _bytes(head), brotli_module)
+            _remember_dictionary(dictionaries, decoded)
+        for last_used, key, head, body in rows:
+            _record_cache_entry(local, key, head, body, last_used,
+                                fallback, brotli_module, dictionaries)
     except (OSError, sqlite3.Error) as exc:
         raise _CacheError(_file_error(exc)) from None
     except TypeError:
@@ -805,6 +889,45 @@ def _read_cache_file(path):
         raise _CacheError(_file_error(exc)) from None
 
 
+
+def _remember_dictionary(dictionaries, decoded):
+    if not decoded or len(decoded) > MAX_DICTIONARY_BYTES:
+        return
+    digest = hashlib.sha256(decoded).digest()
+    if digest in dictionaries:
+        return
+    if sum(len(v) for v in dictionaries.values()) + len(decoded) > MAX_DICTIONARIES:
+        return
+    dictionaries[digest] = decoded
+
+
+def _load_shared_dictionaries(cache_folder, brotli_module):
+    dictionaries = {}
+    root = Path(cache_folder).parent / "Shared Dictionary" / "cache"
+    if not root.is_dir():
+        return dictionaries
+    try:
+        files = sorted(p for p in root.iterdir() if p.is_file() and not p.is_symlink())
+    except OSError:
+        return dictionaries
+    for path in files[:MAX_FILES]:
+        if path.name.lower() in LOCK_NAMES or path.name in ("index",):
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE:
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        parsed = _simple_cache(data)
+        if parsed is None:
+            continue
+        _key, head, body = parsed
+        decoded, _status = _decode_body(body, head, brotli_module)
+        _remember_dictionary(dictionaries, decoded)
+    return dictionaries
+
+
 def cache_markers(folder, reader=None):
     folder = Path(folder)
     result = _new_cache_result(folder.is_dir())
@@ -821,6 +944,7 @@ def cache_markers(folder, reader=None):
                 errors.append(_file_error(exc))
     candidates.sort(key=lambda p: (0 if SQLITE_CACHE.fullmatch(p.name) else 1, str(p)))
     brotli_module = _optional_brotli()
+    dictionaries = _load_shared_dictionaries(folder, brotli_module)
 
     def failed(status):
         result["unreadable"] += 1
@@ -832,6 +956,23 @@ def cache_markers(folder, reader=None):
                 and not SQLITE_SIDE.fullmatch(p.name)]
     if len(selected) > MAX_FILES:
         errors.append("partial (file limit)")
+    for path in selected[:MAX_FILES]:
+        if SQLITE_CACHE.fullmatch(path.name):
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE:
+                continue
+            parsed = _simple_cache(_read_cache_file(path))
+        except (OSError, _CacheError):
+            continue
+        if parsed is None:
+            continue
+        _key, head, body = parsed
+        layers = [x.strip() for x in _encoding(head).split(",") if x.strip()]
+        if "dcz" in layers or "dcb" in layers:
+            continue
+        decoded, _status = _decode_body(body, head, brotli_module)
+        _remember_dictionary(dictionaries, decoded)
     seen = set()
     for path in selected[:MAX_FILES]:
         if path in seen:
@@ -846,7 +987,7 @@ def cache_markers(folder, reader=None):
             if SQLITE_CACHE.fullmatch(path.name):
                 before = len(result["s_cdn_entries"])
                 before_beacons = result["s_cdn_beacons"]
-                _sqlite_cache(path, result, fallback, brotli_module)
+                _sqlite_cache(path, result, fallback, brotli_module, dictionaries)
                 sift = len(result["s_cdn_entries"]) > before
                 beacon = result["s_cdn_beacons"] > before_beacons
             else:
@@ -854,8 +995,12 @@ def cache_markers(folder, reader=None):
                 parsed = _simple_cache(data)
                 if parsed is not None:
                     key, head, body = parsed
+                    decoded, _status = _decode_body(body, head, brotli_module)
+                    layers = [x.strip() for x in _encoding(head).split(",") if x.strip()]
+                    if "dcz" not in layers and "dcb" not in layers:
+                        _remember_dictionary(dictionaries, decoded)
                     entry = _record_cache_entry(result, key, head, body, None,
-                                                fallback, brotli_module)
+                                                fallback, brotli_module, dictionaries)
                     sift = entry is not None
                     beacon = bool(entry and entry["kind"] == "beacon")
                 else:

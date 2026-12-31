@@ -1,6 +1,7 @@
 """Synthetic Chromium cache fixtures for Claude web visibility."""
 import builtins
 import gzip
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -141,7 +142,8 @@ class ClaudeCache(unittest.TestCase):
         self.create([("https://example.com/app.js", headers(encoding="br"), b"synthetic-brotli")])
         with mock.patch.dict(sys.modules, {"brotli": fake}):
             cache, _, _ = self.scan()
-        fake.decompress.assert_called_once_with(b"synthetic-brotli")
+        self.assertGreaterEqual(fake.decompress.call_count, 1)
+        fake.decompress.assert_called_with(b"synthetic-brotli")
         self.assertEqual(cache["markers"]["cai_glistening_summit"], 1)
         with mock.patch.dict(sys.modules, {"brotli": None}):
             cache, _, _ = self.scan()
@@ -235,13 +237,70 @@ class ClaudeCache(unittest.TestCase):
         ])
         cache, output, _ = self.scan()
         self.assertEqual(cache["marker_entries"][0]["host"], "assets.example.com")
-        self.assertEqual(cache["not_inspected_entries"][0]["encoding"], "dcz")
+        self.assertEqual(cache["dcz"]["inspected"], 1)
         self.assertNotIn(SECRET, output)
         self.assertNotIn("private-id", output)
 
         with mock.patch.object(wv, "_sqlite_cache", side_effect=wv._CacheError(wv.LOCKED)):
             cache, _, _ = self.scan()
         self.assertEqual(cache["locked_files"], 1)
+
+
+
+    @unittest.skipUnless(sys.version_info >= (3, 14), "requires Python 3.14 zstd")
+    def test_dcz_with_dictionary(self):
+        from compression import zstd
+        dictionary = b"function syntheticDictionary(){return 'claude';}\n" * 20
+        plain = b'const flag = "cai_glistening_summit";\n' + dictionary
+        params = zstd.CompressionParameter
+        cctx = zstd.ZstdCompressor(zstd_dict=zstd.ZstdDict(dictionary, is_raw=True))
+        frame = cctx.compress(plain, mode=zstd.ZstdCompressor.FLUSH_FRAME)
+        body = bytes.fromhex("5e2a4d1820000000") + hashlib.sha256(dictionary).digest() + frame
+        self.create([
+            ("https://assets.example.com/dict.js", headers(), dictionary),
+            ("https://assets.example.com/app.js", headers(encoding="dcz"), body),
+        ])
+        cache, output, _ = self.scan()
+        self.assertEqual(cache["dcz"]["inspected"], 1)
+        self.assertEqual(cache["dcz"]["dictionary_missing"], 0)
+        self.assertEqual(cache["markers"]["cai_glistening_summit"], 1)
+        self.assertEqual(cache["marker_entries"][0]["host"], "assets.example.com")
+        self.assertNotIn(SECRET, output)
+
+    @unittest.skipUnless(sys.version_info >= (3, 14), "requires Python 3.14 zstd")
+    def test_dcz_dictionary_missing_and_shared_store(self):
+        from compression import zstd
+        dictionary = b"synthetic shared dictionary content\n" * 30
+        plain = b"device_check_token"
+        frame = zstd.ZstdCompressor(zstd_dict=zstd.ZstdDict(dictionary, is_raw=True)).compress(plain, mode=zstd.ZstdCompressor.FLUSH_FRAME)
+        body = bytes.fromhex("5e2a4d1820000000") + hashlib.sha256(dictionary).digest() + frame
+        self.create([("https://assets.example.com/app.js", headers(encoding="dcz"), body)])
+        cache, _, _ = self.scan()
+        self.assertEqual(cache["dcz"]["dictionary_missing"], 1)
+        self.assertEqual(cache["dcz"]["inspected"], 0)
+        self.assertEqual(cache["not_inspected_entries"][0]["status"],
+                         "compressed (dcz), dictionary not found")
+
+        shared = self.data / "Shared Dictionary" / "cache"
+        shared.mkdir(parents=True)
+        key = b"synthetic-dictionary"
+        stored = struct.pack("<QIIII", 0xFCFB6D1BA7725C30, 5, len(key), 0, 0) + key
+        stored += dictionary + struct.pack("<QIIQ", 0xF4FA6F45970D41D8, 1, 0, 0)
+        stored += headers()
+        stored += struct.pack("<QIIQ", 0xF4FA6F45970D41D8, 1, 0, 0)
+        (shared / "synthetic_0").write_bytes(stored)
+        cache, _, _ = self.scan()
+        self.assertEqual(cache["dcz"]["inspected"], 1)
+        self.assertEqual(cache["markers"]["device_check_token"], 1)
+
+    @unittest.skipUnless(sys.version_info >= (3, 14), "requires Python 3.14 zstd")
+    def test_dcz_stored_as_plain_zstd(self):
+        from compression import zstd
+        body = zstd.compress(b"browser_report")
+        self.create([("https://assets.example.com/app.js", headers(encoding="dcz"), body)])
+        cache, _, _ = self.scan()
+        self.assertEqual(cache["dcz"]["inspected"], 1)
+        self.assertEqual(cache["markers"]["browser_report"], 1)
 
 
 if __name__ == "__main__":
