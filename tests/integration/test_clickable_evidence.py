@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -240,6 +241,29 @@ class TestClickableEvidence(unittest.TestCase):
         self.assertIn("local-links-banner", doc)
         raw = (self.root.resolve() / "raw/secrets-scan/findings.csv").as_uri()
         self.assertIn(f'href="{raw}"', doc)
+
+    def test_local_links_on_macos_style_temp_root(self):
+        # macOS puts temp folders under /private/var/folders/<xx>/<hash>/T/.
+        # The slashes make the whole path look like one long generic token,
+        # which must not cost the raw evidence file its link.
+        holder = Path(tempfile.mkdtemp(prefix="aiscan-mac-"))
+        self.addCleanup(shutil.rmtree, holder, True)
+        deep = holder / "private" / "var" / "folders" / "td" / "609dj45d7gl546wl1mn7dsbh0000gn" / "T" / "scan"
+        deep.parent.mkdir(parents=True)
+        shutil.move(str(self.root), str(deep))
+        self.root = deep
+        doc = self._html(local_links=True)
+        raw = (self.root.resolve() / "raw/secrets-scan/findings.csv").as_uri()
+        self.assertIn(f'href="{raw}"', doc)
+
+    def test_path_has_secret_checks_components(self):
+        mac = "/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmpz_8uoh36/raw/secrets-scan/findings.csv"
+        self.assertFalse(self.briefing.path_has_secret(mac))
+        self.assertFalse(self.briefing.path_has_secret(ENV_PATH))
+        self.assertTrue(self.briefing.path_has_secret("C:\\Users\\Test User\\" + SECRET + "\\x.env"))
+        self.assertTrue(self.briefing.path_has_secret("/home/me/" + SECRET + "/x.env"))
+        blob = "aB3dE6gH9jK2mN5pQ8sT1vW4xY7zA0bC"
+        self.assertTrue(self.briefing.path_has_secret("/home/me/" + blob + ".txt"))
 
     # 5
     def test_redact_env_forces_links_off(self):
