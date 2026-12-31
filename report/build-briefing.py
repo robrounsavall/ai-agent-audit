@@ -1893,6 +1893,31 @@ def local_folder_uri(path: str) -> str | None:
         return None
 
 
+def path_has_secret(path: str) -> bool:
+    """True when a local path itself holds something that looks like a secret.
+
+    The generic matcher counts "/" as part of a token, so a long absolute
+    path such as a macOS per-user temp folder
+    (/private/var/folders/<xx>/<hash>/T/...) can match as a whole even though
+    no folder or file name is a secret. Each path component is checked on its
+    own for that case. Every other matcher still runs on the full path, so a
+    match that spans separators keeps the path unlinked.
+    """
+    text = str(path or "")
+    if not text or mask_secrets(text) == text:
+        return False
+    parts = [part for part in re.split(r"[\\/]+", text) if part]
+    if any(mask_secrets(part) != part for part in parts):
+        return True
+    for secret_type, pattern in _common.SECRET_PATTERNS:
+        if secret_type == "generic_secret":
+            continue
+        for match in pattern.finditer(text):
+            if _common._is_plausible_secret(secret_type, match.group(0)):
+                return True
+    return False
+
+
 # redact_sample writes either a full mask or prefix...suffix (type). The
 # revealed sides are 1-16 characters (at most 32 shown, split in half).
 _SAMPLE_FORMAT_RE = re.compile(
@@ -2119,7 +2144,7 @@ class EvidenceContext:
         The show-secrets build skips that check: session files are often
         named with a long hex id, and the page already holds real values.
         """
-        return self.local_links and (self.reveal or mask_secrets(path) == path)
+        return self.local_links and (self.reveal or not path_has_secret(path))
 
     def path_text(self, path: str) -> str:
         path = str(path or "")
@@ -2175,7 +2200,7 @@ class EvidenceContext:
             str(self.root.resolve() / ref) if self.root is not None else ref
         )
         label = _esc(_card_text(ref, True))
-        if mask_secrets(absolute) != absolute:
+        if path_has_secret(absolute):
             return f'<span class="ev-path">{label}</span>'
         uri = local_file_uri(absolute)
         inner = (
