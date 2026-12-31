@@ -604,30 +604,52 @@ def _response_status(head):
     return int(m.group(1)) if m else None
 
 
+def _safe_host(url):
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+    return host if re.fullmatch(r"[a-z0-9.-]{1,253}", host) else ""
+
+
+def _safe_sift_path(url, kind):
+    # Individual beacon and script names can contain identifiers.
+    if kind == "beacon":
+        return "/images/*.gif"
+    if kind == "script":
+        return "/s.js" if urlsplit(url).path == "/s.js" else "/js/*.js"
+    return ""
+
+
 def _record_cache_entry(result, key, head, body, last_used, fallback, brotli_module):
     result["entries_checked"] += 1
     key, head, body = _bytes(key), _bytes(head), _bytes(body)
     date, source = _entry_date(head, last_used, fallback)
     meta = {"date": date, "date_source": source, "http_status": _response_status(head)}
     decoded, status = _decode_body(body, head, brotli_module)
-    sift = _sift_entry(_request_url(key))
+    url = _request_url(key)
+    sift = _sift_entry(url)
     if sift:
         count_key = {"beacon": "s_cdn_beacons", "script": "s_cdn_scripts",
                      "other": "s_cdn_other"}[sift["kind"]]
         result[count_key] += 1
         result["s_cdn_entries"].append({
             "kind": sift["kind"], **meta,
+            "host": SIFT_HOST, "path": _safe_sift_path(url, sift["kind"]),
             "parameter_name_count": sift["parameter_name_count"],
             "body_status": status,
         })
     if decoded is None:
         result["not_inspected"] += 1
-        result["not_inspected_entries"].append({**meta, "status": status})
+        missing = {**meta, "status": status}
+        if any(layer.strip() in ("dcz", "dcb") for layer in _encoding(head).split(",")):
+            missing["encoding"] = "dcz" if "dcz" in [x.strip() for x in _encoding(head).split(",")] else "dcb"
+        result["not_inspected_entries"].append(missing)
     markers = _exact_markers([key, head, decoded or b""])
     if markers:
         for marker in markers:
             result["markers"][marker] += 1
-        result["marker_entries"].append({"markers": markers, **meta})
+        result["marker_entries"].append({"markers": markers, **meta, "host": _safe_host(url)})
     return sift
 
 
@@ -761,6 +783,7 @@ def _generic_cache(data, result, fallback, brotli_module):
                 date, source = _entry_date(data, None, fallback)
                 result["s_cdn_entries"].append({
                     "kind": sift["kind"], "date": date, "date_source": source,
+                    "host": SIFT_HOST, "path": _safe_sift_path(raw.decode("ascii"), sift["kind"]),
                     "http_status": _response_status(data),
                     "parameter_name_count": sift["parameter_name_count"],
                 })
@@ -855,6 +878,7 @@ def cache_markers(folder, reader=None):
                 result["newest_mtime"] = fallback
     if LOCKED in errors:
         result["status"] = LOCKED
+        result["locked_files"] = errors.count(LOCKED)
     elif errors:
         result["status"] = errors[0] if len(set(errors)) == 1 else "partial"
     elif result["not_inspected"]:

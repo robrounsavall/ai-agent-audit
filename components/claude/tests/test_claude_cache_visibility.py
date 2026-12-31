@@ -93,6 +93,7 @@ class ClaudeCache(unittest.TestCase):
         beacon = [e for e in cache["s_cdn_entries"] if e["kind"] == "beacon"][0]
         self.assertEqual(beacon, {
             "kind": "beacon", "date": "2026-12-30T15:16:23Z", "date_source": "response Date",
+            "host": "s-cdn.anthropic.com", "path": "/images/*.gif",
             "http_status": 200, "parameter_name_count": 3, "body_status": "inspected"})
         scripts = [e for e in cache["s_cdn_entries"] if e["kind"] == "script"]
         self.assertEqual(sorted(e["http_status"] for e in scripts), [200, 304])
@@ -224,6 +225,23 @@ class ClaudeCache(unittest.TestCase):
                       zstd.compress(b"browser_report"))])
         cache, _, _ = self.scan()
         self.assertEqual(cache["markers"]["browser_report"], 1)
+
+
+    def test_timeline_metadata(self):
+        self.create([
+            (f"https://assets.example.com/private-id.js?alpha={SECRET}",
+             headers(encoding="gzip"), gzip.compress(b"cai_glistening_summit")),
+            ("https://example.com/a", headers(encoding="dcz"), b"synthetic"),
+        ])
+        cache, output, _ = self.scan()
+        self.assertEqual(cache["marker_entries"][0]["host"], "assets.example.com")
+        self.assertEqual(cache["not_inspected_entries"][0]["encoding"], "dcz")
+        self.assertNotIn(SECRET, output)
+        self.assertNotIn("private-id", output)
+
+        with mock.patch.object(wv, "_sqlite_cache", side_effect=wv._CacheError(wv.LOCKED)):
+            cache, _, _ = self.scan()
+        self.assertEqual(cache["locked_files"], 1)
 
 
 if __name__ == "__main__":
