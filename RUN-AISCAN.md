@@ -40,6 +40,10 @@ other files, in scan output, or in the user's chat transcripts.
 
 ## macOS and Linux
 
+Ubuntu Linux is tested: on Dec 31, 2026, a full `aiscan.sh all` run with the
+briefing completed on Ubuntu 26.04.1 LTS with Python 3.14.4, with no collector
+errors.
+
 Use this section in place of Windows steps 1 through 5. Steps 6 and 7 still
 set what you may read and report, except where this section says otherwise.
 The ground rules above apply in full. Run everything in Bash or zsh.

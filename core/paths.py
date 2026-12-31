@@ -303,6 +303,19 @@ def resolve_tool_paths(
     return paths
 
 
+def _is_default_location(unit: str, target: Path) -> bool:
+    """True when target is the built-in default for unit.
+
+    The launchers pass every resolved path to the collectors as a flag, so a
+    default location that does not exist (the tool is simply not installed)
+    arrives here looking like an explicit override.
+    """
+    try:
+        return Path(target) == _default_for(unit)
+    except (ValueError, OSError):
+        return False
+
+
 def _warn_missing_explicit_overrides(paths: ToolPaths, cli: dict, config: dict) -> None:
     """Warn (stderr, console-only) when an explicit override points nowhere.
 
@@ -322,7 +335,7 @@ def _warn_missing_explicit_overrides(paths: ToolPaths, cli: dict, config: dict) 
     }
     for unit in explicit:
         target = unit_to_attr.get(unit)
-        if target is not None and not target.exists():
+        if target is not None and not target.exists() and not _is_default_location(unit, target):
             print(
                 f"Warning: explicit override {unit} -> {target} does not exist; "
                 f"continuing (will report as not detected).",
