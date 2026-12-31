@@ -42,6 +42,11 @@ try:
 except ModuleNotFoundError:  # loaded by file path, so the component folder is not on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from device_check import scan_device_check
+try:
+    from web_visibility import scan_web_visibility
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from web_visibility import scan_web_visibility
 from common import (
     APPDATA,
     add_base_args,
@@ -789,6 +794,12 @@ def collect(
     if scope_matches(scope_filter, "user"):
         device, device_findings = scan_device_check()
     device_summary = {"claude_device_check": device} if device else {}
+    web, web_findings = {}, []
+    if scope_matches(scope_filter, "user"):
+        include_browsers = os.environ.get("AISCAN_BROWSER_STORAGE", "").strip().lower() in ("1", "true", "yes")
+        web, web_findings = scan_web_visibility(include_browsers=include_browsers)
+    if web and (web.get("desktop") or web.get("browsers", {}).get("profiles") or web_findings):
+        device_summary["claude_web_visibility"] = web
     envelope = make_envelope(
         COLLECTOR,
         __version__,
@@ -800,6 +811,10 @@ def collect(
     all_findings: list[dict] = []
     seen_finding_ids: set[str] = set()
     for finding in device_findings:
+        if finding["id"] not in seen_finding_ids:
+            seen_finding_ids.add(finding["id"])
+            all_findings.append(finding)
+    for finding in web_findings:
         if finding["id"] not in seen_finding_ids:
             seen_finding_ids.add(finding["id"])
             all_findings.append(finding)
