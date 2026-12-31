@@ -80,4 +80,4 @@ The start mode is read from `permissions.defaultMode` (legacy top-level `default
 | `claude.permission.accept_edits_mode` | low | `acceptEdits` auto-accepts file edits |
 | `claude.permission.mode_not_applied` | low | `auto`/`bypassPermissions` set in project or `settings.local.json` (ignored by Claude Code 2.1.257+), or disabled via `disableAutoMode` / `disableBypassPermissionsMode` |
 
-The summary adds `permission_mode`, `permission_mode_source`, `claude_code_version` (from transcripts), `auto_mode_disabled` and `bypass_mode_disabled`.
+The summary adds `permission_mode`, `permission_mode_source`, `claude_code_version` (installed native version, else from transcripts), `auto_mode_disabled` and `bypass_mode_disabled`.

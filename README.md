@@ -57,6 +57,12 @@ or `~/.config`. Claude Code, Cursor, Codex and Grok also use `~/.claude`,
 and `/etc/claude-code/managed-settings.json` on Linux. Repository checks
 include existing folders such as `~/repos` and `~/Documents/GitHub`.
 
+Linux testing: on Dec 31, 2026, `./aiscan.sh all --briefing` ran on Ubuntu
+26.04.1 LTS with Python 3.14.4, and all 13 local collectors finished without
+errors. That machine had Claude Code installed and no secrets scanner
+(Betterleaks, gitleaks or trufflehog), so `secrets-scan` reported that no
+scanner was found. Other Linux distributions have not been tested by hand.
+
 To run a collector directly, choose a fresh evidence folder.
 
 ```bash
