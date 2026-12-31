@@ -65,6 +65,7 @@ from run_origin import format_origin_line, load_run_origin  # noqa: E402
 from scan_diff import load_changes_envelope  # noqa: E402
 from sections.access_map import render_access_map_section  # noqa: E402
 from sections.claude_device_check import device_link, render_device_check  # noqa: E402
+from sections.claude_web_tracking import render_web_tracking  # noqa: E402
 from sections.accounts import render_accounts_block  # noqa: E402
 from sections.changes import render_changes_section  # noqa: E402
 from sections.telemetry import (  # noqa: E402
@@ -4701,7 +4702,7 @@ def build_html(
   {local_banner}
   {_page_tabs(empty=empty_tabs)}
   <main>
-    {_page_panel("findings", findings_intro + render_device_check(envelopes, evidence_ctx) + findings_inner, active=True)}
+    {_page_panel("findings", findings_intro + render_device_check(envelopes, evidence_ctx) + render_web_tracking(envelopes, evidence_ctx) + findings_inner, active=True)}
     {_page_panel("access-map", render_access_map_section(envelopes), active=False)}
     {_page_panel("changes", changes_panel, active=False)}
     {_page_panel("agents", agents_inner, active=False)}

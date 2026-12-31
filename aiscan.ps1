@@ -580,8 +580,16 @@ function Invoke-OneCollector {
 
     # Suppress the collector's own stdout ("Wrote <path>" line); we print the JSON
     # ourselves. stderr passes through. Out-Null keeps it out of the return value.
-    & $Python @args | Out-Null
-    return $LASTEXITCODE
+    $previousConsoleLang = $env:AISCAN_CONSOLE_LANG
+    try {
+        $env:AISCAN_CONSOLE_LANG = if ($Lang -eq "es") { "es" } else { "en" }
+        & $Python @args | Out-Null
+        $collectorExit = $LASTEXITCODE
+    }
+    finally {
+        $env:AISCAN_CONSOLE_LANG = $previousConsoleLang
+    }
+    return $collectorExit
 }
 
 function Write-OutDirId {

@@ -43,6 +43,11 @@ try:
 except ModuleNotFoundError:  # loaded by file path, so the component folder is not on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from device_check import scan_device_check
+try:
+    from web_visibility import scan_web_visibility
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from web_visibility import scan_web_visibility
 from common import (
     APPDATA,
     add_base_args,
@@ -888,6 +893,12 @@ def collect(
     if scope_matches(scope_filter, "user"):
         device, device_findings = scan_device_check()
     device_summary = {"claude_device_check": device} if device else {}
+    web, web_findings = {}, []
+    if scope_matches(scope_filter, "user"):
+        include_browsers = os.environ.get("AISCAN_BROWSER_STORAGE", "").strip().lower() in ("1", "true", "yes")
+        web, web_findings = scan_web_visibility(include_browsers=include_browsers)
+    if web and (web.get("desktop") or web.get("browsers", {}).get("profiles") or web_findings):
+        device_summary["claude_web_visibility"] = web
     envelope = make_envelope(
         COLLECTOR,
         __version__,
@@ -899,6 +910,10 @@ def collect(
     all_findings: list[dict] = []
     seen_finding_ids: set[str] = set()
     for finding in device_findings:
+        if finding["id"] not in seen_finding_ids:
+            seen_finding_ids.add(finding["id"])
+            all_findings.append(finding)
+    for finding in web_findings:
         if finding["id"] not in seen_finding_ids:
             seen_finding_ids.add(finding["id"])
             all_findings.append(finding)
@@ -1160,6 +1175,11 @@ def main() -> None:
         repo_roots = default_repo_roots()
 
     envelope = collect(args.scope, tp, repo_roots=repo_roots, wsl_homes=wsl.claude_homes())
+    web = (envelope.get("summary") or {}).get("claude_web_visibility") or {}
+    language = "es" if os.environ.get("AISCAN_CONSOLE_LANG") == "es" else "en"
+    for hint in web.get("compression_hints") or []:
+        if isinstance(hint, dict) and hint.get("en"):
+            print(hint.get(language) or hint["en"], file=sys.stderr)
     if not envelope["platform_detected"]:
         finish_collector(envelope, evidence_root, dry_run=args.dry_run)
         sys.exit(2)
